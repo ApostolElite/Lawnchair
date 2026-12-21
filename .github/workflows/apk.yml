@@ -21,8 +21,38 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
       - name: Assemble release variant
         run: ./gradlew assembleLawnWithQuickstepGithubRelease --stacktrace --max-workers=2
+      - name: Check APK signature and package
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(find build/outputs/apk -type f -name '*.apk')
+          test "${#files[@]}" = 1
+          cp "${files[0]}" Lawnchair-AE.apk
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          "$tools/apksigner" verify --print-certs Lawnchair-AE.apk
+          "$tools/aapt2" dump packagename Lawnchair-AE.apk | grep -Fx app.lawnchair.apostolelite
+          sha256sum Lawnchair-AE.apk > Lawnchair-AE.apk.sha256
       - uses: actions/upload-artifact@v6
         with:
           name: Lawnchair-AE
-          path: build/outputs/apk/**/*.apk
+          path: Lawnchair-AE.apk*
           if-no-files-found: error
+  preview:
+    if: github.repository == 'ApostolElite/Lawnchair' && github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: apk
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: Lawnchair-AE
+      - name: Publish test build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c Lawnchair-AE.apk.sha256
+          gh release create "ae-16-preview-$GITHUB_RUN_ID" Lawnchair-AE.apk Lawnchair-AE.apk.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "Lawnchair AE 16 · Preview $GITHUB_RUN_NUMBER" \
+            --notes "Unofficial test build for Motorola Recents → Home. The workaround needs device testing. Installs separately from Lawnchair. Uses a temporary CI signing key. Later test builds may require backing up the layout and uninstalling this preview."
