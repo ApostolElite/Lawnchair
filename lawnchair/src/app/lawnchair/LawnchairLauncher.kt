@@ -22,7 +22,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.util.Pair
 import android.view.Display
 import android.view.View
@@ -264,6 +266,37 @@ class LawnchairLauncher : QuickstepLauncher() {
         }
 
         super.onNewIntent(intent)
+        if (intent != null) guardMotorolaRecentsReturn(intent)
+    }
+
+    // Motorola Quickstep exposes Home for one frame before the system CLOSE
+    // animation takes over. A normal Home key event has additional intent flags.
+    private fun guardMotorolaRecentsReturn(intent: Intent) {
+        if (Build.VERSION.SDK_INT < 35 ||
+            !Build.MANUFACTURER.equals("motorola", ignoreCase = true) ||
+            intent.action != Intent.ACTION_MAIN ||
+            !intent.hasCategory(Intent.CATEGORY_HOME) ||
+            intent.flags != Intent.FLAG_ACTIVITY_NEW_TASK ||
+            hasWindowFocus()
+        ) return
+
+        val caller = currentCaller.packageName
+        if (caller != null && caller != "com.motorola.launcher3") return
+        val scale = Settings.Global.getFloat(contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f)
+        val content = rootView
+        if (scale < 0.25f || content.alpha != 1f || !content.isAttachedToWindow) return
+
+        // Keep the wallpaper visible until Shell has applied its entrance alpha.
+        // Always release the guard, including if frame delivery stops on pause.
+        content.alpha = 0f
+        val reveal = Runnable { content.alpha = 1f }
+        content.postDelayed(reveal, 80L)
+        content.postOnAnimation {
+            content.postOnAnimation {
+                content.removeCallbacks(reveal)
+                reveal.run()
+            }
+        }
     }
 
     override fun collectStateHandlers(out: MutableList<StateHandler<LauncherState>>) {

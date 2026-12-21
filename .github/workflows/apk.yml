@@ -1,0 +1,28 @@
+name: Lawnchair AE APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: zulu
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Assemble release variant
+        run: ./gradlew assembleLawnWithQuickstepGithubRelease --stacktrace --max-workers=2
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Lawnchair-AE
+          path: build/outputs/apk/**/*.apk
+          if-no-files-found: error
