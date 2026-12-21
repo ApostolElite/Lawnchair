@@ -76,7 +76,7 @@ internal class HomeWallpaperFrame(private val launcher: LawnchairLauncher) {
     // a short, unobstructed view for an on-device screencap into the app's cache.
     private fun exposeWallpaper() {
         if (!launcher.hasWindowFocus() || root.alpha != 1f) return
-        val bars = launcher.window.insetsController ?: return
+        val bars = launcher.window?.insetsController ?: return
         val insets = root.rootWindowInsets ?: return
         val restore = Runnable {
             root.alpha = 1f
