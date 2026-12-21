@@ -25,6 +25,7 @@ internal class HomeWallpaperFrame(private val launcher: LawnchairLauncher) {
     private var wallpaperId = -1
     private var frame: Bitmap? = null
     private var fade: ValueAnimator? = null
+    private val startFade = Runnable { fade?.start() }
     private var restoreUi: Runnable? = null
 
     fun prepare() {
@@ -100,7 +101,6 @@ internal class HomeWallpaperFrame(private val launcher: LawnchairLauncher) {
         val backdrop = BitmapDrawable(launcher.resources, bitmap).apply { setFilterBitmap(true) }
         root.background = backdrop
         fade = ValueAnimator.ofInt(255, 0).apply {
-            startDelay = 300
             duration = 140
             addUpdateListener { backdrop.alpha = it.animatedValue as Int }
             doOnEnd {
@@ -108,11 +108,15 @@ internal class HomeWallpaperFrame(private val launcher: LawnchairLauncher) {
                 fade = null
             }
         }
-        fade?.start()
+        // Animator duration scale also shortens startDelay. Wallpaper Engine needs
+        // real time to produce its first buffer, regardless of animation speed.
+        if (!root.postDelayed(startFade, 300L)) clear()
     }
 
     fun clear() {
-        fade?.cancel()
+        root.removeCallbacks(startFade)
+        // end() also runs the cleanup listener if Home paused before start().
+        fade?.end()
         restoreUi?.let {
             root.removeCallbacks(it)
             it.run()
