@@ -27,12 +27,12 @@ import android.os.Bundle
 import android.provider.Settings
 import android.util.Pair
 import android.view.Display
+import android.view.SurfaceControl
 import android.view.View
 import android.view.ViewTreeObserver
 import android.window.SplashScreen
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.lifecycleScope
 import app.lawnchair.LawnchairApp.Companion.showQuickstepWarningIfNecessary
 import app.lawnchair.compat.LawnchairQuickstepCompat
@@ -99,6 +99,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
 class LawnchairLauncher : QuickstepLauncher() {
+    private var pendingHomeReveal: Runnable? = null
     private val defaultOverlay by unsafeLazy { OverlayCallbackImpl(this) }
     private val prefs by unsafeLazy { PreferenceManager.getInstance(this) }
     private val preferenceManager2 by unsafeLazy { PreferenceManager2.getInstance(this) }
@@ -277,37 +278,52 @@ class LawnchairLauncher : QuickstepLauncher() {
             !Build.MANUFACTURER.equals("motorola", ignoreCase = true) ||
             intent.action != Intent.ACTION_MAIN ||
             !intent.hasCategory(Intent.CATEGORY_HOME) ||
-            intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK == 0 ||
+            (intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) == 0 ||
             hasWindowFocus()
         ) return
 
-        // Recents owns focus, so Launcher skips the usual Home page reset.
-        if (workspace.childCount > 0 && workspace.nextPage != workspace.defaultPage) {
-            workspace.currentPage = workspace.defaultPage
+        // Complete the page change before the returning workspace is drawn.
+        val page = workspace.defaultPage
+        if (page in 0 until workspace.childCount && workspace.nextPage != page && !workspace.isHandlingTouch) {
+            workspace.currentPage = page
         }
 
-        // Ordinary system Home has extra flags. Reset its page too, but leave
-        // its animation alone. Recents can start from Home or another task.
+        // Motorola Recents sends NEW_TASK. ActivityStarter may add BROUGHT_TO_FRONT
+        // when an app was on top. Normal Home on this device has additional flags.
         val launchFlags = intent.flags and Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT.inv()
         if (launchFlags != Intent.FLAG_ACTIVITY_NEW_TASK) return
+        if (Settings.Global.getFloat(contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f) == 0f) return
 
-        val scale = Settings.Global.getFloat(contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f)
-        if (scale < 0.25f) return
-
-        // Two vsyncs can expire before Shell starts the transition at 120 Hz.
-        // Keep the first submitted buffer transparent through the handoff,
-        // then reveal under Shell's own fade. Bound the wait even without a draw.
         val content = rootView
-        if (content.alpha != 1f) return
-        content.alpha = 0f
-        val handler = android.os.Handler(mainLooper)
-        val reveal = Runnable { content.alpha = 1f }
-        content.doOnPreDraw {
-            if (!handler.hasCallbacks(reveal)) return@doOnPreDraw
-            handler.removeCallbacks(reveal)
-            handler.postDelayed(reveal, (100 * scale).toLong().coerceIn(32L, 100L))
+        val surface = content.rootSurfaceControl ?: return
+        if (!content.isHardwareAccelerated || content.alpha != 1f) return
+
+        // Shell can expose the first Home buffer before its wallpaper fade starts.
+        // Present one transparent buffer, then let Shell fade in the normal content.
+        val reveal = object : Runnable {
+            override fun run() {
+                if (pendingHomeReveal !== this) return
+                pendingHomeReveal = null
+                content.removeCallbacks(this)
+                content.alpha = 1f
+            }
         }
-        handler.postDelayed(reveal, 200L)
+        pendingHomeReveal = reveal
+        content.alpha = 0f
+        // Safety net if a cancelled draw never reaches the compositor.
+        content.postDelayed(reveal, 200L)
+        SurfaceControl.Transaction().use { transaction ->
+            transaction.addTransactionCompletedListener(mainExecutor) {
+                if (pendingHomeReveal === reveal) content.postOnAnimation(reveal)
+            }
+            if (!surface.applyTransactionOnDraw(transaction)) reveal.run()
+        }
+        content.invalidate()
+    }
+
+    override fun onPause() {
+        pendingHomeReveal?.run()
+        super.onPause()
     }
 
     override fun collectStateHandlers(out: MutableList<StateHandler<LauncherState>>) {
