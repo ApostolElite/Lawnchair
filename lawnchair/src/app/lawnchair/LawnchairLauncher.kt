@@ -267,17 +267,17 @@ class LawnchairLauncher : QuickstepLauncher() {
         }
 
         super.onNewIntent(intent)
-        if (intent != null) guardMotorolaRecentsReturn(intent)
+        if (intent != null) handleMotorolaHomeReturn(intent)
     }
 
     // Motorola Quickstep exposes Home for one frame before the system CLOSE
-    // animation takes over. A normal Home key event has additional intent flags.
-    private fun guardMotorolaRecentsReturn(intent: Intent) {
+    // animation takes over. Android may also mark a background task as brought to front.
+    private fun handleMotorolaHomeReturn(intent: Intent) {
         if (Build.VERSION.SDK_INT < 35 ||
             !Build.MANUFACTURER.equals("motorola", ignoreCase = true) ||
             intent.action != Intent.ACTION_MAIN ||
             !intent.hasCategory(Intent.CATEGORY_HOME) ||
-            intent.flags != Intent.FLAG_ACTIVITY_NEW_TASK ||
+            intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK == 0 ||
             hasWindowFocus()
         ) return
 
@@ -285,6 +285,11 @@ class LawnchairLauncher : QuickstepLauncher() {
         if (workspace.childCount > 0 && workspace.nextPage != workspace.defaultPage) {
             workspace.currentPage = workspace.defaultPage
         }
+
+        // Ordinary system Home has extra flags. Reset its page too, but leave
+        // its animation alone. Recents can start from Home or another task.
+        val launchFlags = intent.flags and Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT.inv()
+        if (launchFlags != Intent.FLAG_ACTIVITY_NEW_TASK) return
 
         val scale = Settings.Global.getFloat(contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f)
         if (scale < 0.25f) return
