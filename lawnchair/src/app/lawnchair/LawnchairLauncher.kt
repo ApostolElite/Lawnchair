@@ -100,6 +100,7 @@ import kotlinx.coroutines.launch
 
 class LawnchairLauncher : QuickstepLauncher() {
     private var pendingHomeReveal: Runnable? = null
+    private var wallpaperFrame: HomeWallpaperFrame? = null
     private val defaultOverlay by unsafeLazy { OverlayCallbackImpl(this) }
     private val prefs by unsafeLazy { PreferenceManager.getInstance(this) }
     private val preferenceManager2 by unsafeLazy { PreferenceManager2.getInstance(this) }
@@ -164,6 +165,10 @@ class LawnchairLauncher : QuickstepLauncher() {
     override fun onCreate(savedInstanceState: Bundle?) {
         layoutInflater.factory2 = LawnchairLayoutFactory(this)
         super.onCreate(savedInstanceState)
+
+        if (Build.VERSION.SDK_INT >= 35 && Build.MANUFACTURER.equals("motorola", ignoreCase = true)) {
+            wallpaperFrame = HomeWallpaperFrame(this).also { it.prepare() }
+        }
 
         prefs.launcherTheme.subscribeChanges(this, ::updateTheme)
         prefs.feedProvider.subscribeChanges(this, defaultOverlay::reconnect)
@@ -291,7 +296,10 @@ class LawnchairLauncher : QuickstepLauncher() {
         // Motorola Recents sends NEW_TASK. ActivityStarter may add BROUGHT_TO_FRONT
         // when an app was on top. Normal Home on this device has additional flags.
         val launchFlags = intent.flags and Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT.inv()
-        if (launchFlags != Intent.FLAG_ACTIVITY_NEW_TASK) return
+        if (launchFlags != Intent.FLAG_ACTIVITY_NEW_TASK) {
+            wallpaperFrame?.showWhileResuming()
+            return
+        }
         if (Settings.Global.getFloat(contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f) == 0f) return
 
         val content = rootView
@@ -323,6 +331,7 @@ class LawnchairLauncher : QuickstepLauncher() {
 
     override fun onPause() {
         pendingHomeReveal?.run()
+        wallpaperFrame?.clear()
         super.onPause()
     }
 
