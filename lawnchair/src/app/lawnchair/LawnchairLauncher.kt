@@ -27,12 +27,12 @@ import android.os.Bundle
 import android.provider.Settings
 import android.util.Pair
 import android.view.Display
-import android.view.SurfaceControl
 import android.view.View
 import android.view.ViewTreeObserver
 import android.window.SplashScreen
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.lifecycleScope
 import app.lawnchair.LawnchairApp.Companion.showQuickstepWarningIfNecessary
 import app.lawnchair.compat.LawnchairQuickstepCompat
@@ -300,14 +300,14 @@ class LawnchairLauncher : QuickstepLauncher() {
             wallpaperFrame?.showWhileResuming()
             return
         }
-        if (Settings.Global.getFloat(contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f) == 0f) return
+        val scale = Settings.Global.getFloat(contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f)
+        if (scale == 0f) return
 
         val content = rootView
-        val surface = content.rootSurfaceControl ?: return
-        if (!content.isHardwareAccelerated || content.alpha != 1f) return
+        if (content.alpha != 1f) return
 
-        // Shell can expose the first Home buffer before its wallpaper fade starts.
-        // Present one transparent buffer, then let Shell fade in the normal content.
+        // On a fast switch from an app, Shell may start its fade several frames
+        // after Home draws, even if the first transparent buffer was presented.
         val reveal = object : Runnable {
             override fun run() {
                 if (pendingHomeReveal !== this) return
@@ -318,13 +318,12 @@ class LawnchairLauncher : QuickstepLauncher() {
         }
         pendingHomeReveal = reveal
         content.alpha = 0f
-        // Safety net if a cancelled draw never reaches the compositor.
+        // Keep the fallback for a cancelled draw. onPause also restores the root.
         content.postDelayed(reveal, 200L)
-        SurfaceControl.Transaction().use { transaction ->
-            transaction.addTransactionCompletedListener(mainExecutor) {
-                if (pendingHomeReveal === reveal) content.postOnAnimation(reveal)
-            }
-            if (!surface.applyTransactionOnDraw(transaction)) reveal.run()
+        content.doOnPreDraw {
+            if (pendingHomeReveal !== reveal) return@doOnPreDraw
+            content.removeCallbacks(reveal)
+            content.postDelayed(reveal, (100 * scale).toLong().coerceIn(32L, 100L))
         }
         content.invalidate()
     }
