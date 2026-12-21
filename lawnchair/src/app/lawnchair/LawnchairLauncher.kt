@@ -32,6 +32,7 @@ import android.view.ViewTreeObserver
 import android.window.SplashScreen
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.lifecycleScope
 import app.lawnchair.LawnchairApp.Companion.showQuickstepWarningIfNecessary
 import app.lawnchair.compat.LawnchairQuickstepCompat
@@ -280,23 +281,28 @@ class LawnchairLauncher : QuickstepLauncher() {
             hasWindowFocus()
         ) return
 
-        val caller = currentCaller.getPackage()
-        if (caller != null && caller != "com.motorola.launcher3") return
-        val scale = Settings.Global.getFloat(contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f)
-        val content = rootView
-        if (scale < 0.25f || content.alpha != 1f || !content.isAttachedToWindow) return
-
-        // Keep the wallpaper visible until Shell has applied its entrance alpha.
-        // Always release the guard, including if frame delivery stops on pause.
-        content.alpha = 0f
-        val reveal = Runnable { content.alpha = 1f }
-        content.postDelayed(reveal, 80L)
-        content.postOnAnimation {
-            content.postOnAnimation {
-                content.removeCallbacks(reveal)
-                reveal.run()
-            }
+        // Recents owns focus, so Launcher skips the usual Home page reset.
+        if (workspace.childCount > 0 && workspace.nextPage != workspace.defaultPage) {
+            workspace.currentPage = workspace.defaultPage
         }
+
+        val scale = Settings.Global.getFloat(contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f)
+        if (scale < 0.25f) return
+
+        // Two vsyncs can expire before Shell starts the transition at 120 Hz.
+        // Keep the first submitted buffer transparent through the handoff,
+        // then reveal under Shell's own fade. Bound the wait even without a draw.
+        val content = rootView
+        if (content.alpha != 1f) return
+        content.alpha = 0f
+        val handler = android.os.Handler(mainLooper)
+        val reveal = Runnable { content.alpha = 1f }
+        content.doOnPreDraw {
+            if (!handler.hasCallbacks(reveal)) return@doOnPreDraw
+            handler.removeCallbacks(reveal)
+            handler.postDelayed(reveal, (100 * scale).toLong().coerceIn(32L, 100L))
+        }
+        handler.postDelayed(reveal, 200L)
     }
 
     override fun collectStateHandlers(out: MutableList<StateHandler<LauncherState>>) {

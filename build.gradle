@@ -267,7 +267,7 @@ android {
         }
 
         github {
-            applicationId 'app.lawnchair.apostolelite'
+            applicationId 'app.lawnchair.apostolelite.ae16'
             dimension "channel"
         }
 
