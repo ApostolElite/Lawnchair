@@ -280,7 +280,7 @@ class LawnchairLauncher : QuickstepLauncher() {
             hasWindowFocus()
         ) return
 
-        val caller = currentCaller.packageName
+        val caller = currentCaller.getPackage()
         if (caller != null && caller != "com.motorola.launcher3") return
         val scale = Settings.Global.getFloat(contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f)
         val content = rootView
