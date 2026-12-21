@@ -1,11 +1,14 @@
 package app.lawnchair
 
 import android.animation.ValueAnimator
+import android.app.KeyguardManager
 import android.app.WallpaperManager
+import android.app.role.RoleManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.BitmapDrawable
 import android.util.Log
+import android.view.Display
 import android.view.WindowInsets.Type
 import androidx.annotation.RequiresApi
 import androidx.core.animation.doOnEnd
@@ -13,7 +16,9 @@ import androidx.lifecycle.lifecycleScope
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -27,17 +32,22 @@ internal class HomeWallpaperFrame(private val launcher: LawnchairLauncher) {
     private var fade: ValueAnimator? = null
     private val startFade = Runnable { fade?.start() }
     private var restoreUi: Runnable? = null
+    private val auto = WallpaperLayer(launcher)
+    private var refresh: Job? = null
+    private var setupJob: Job? = null
 
     fun prepare() {
-        launcher.lifecycleScope.launch {
+        setupJob = launcher.lifecycleScope.launch {
             try {
                 val setup = withContext(Dispatchers.IO) {
                     if (manager.wallpaperInfo?.packageName != "io.wallpaperengine.weclient") return@withContext null
                     val id = manager.getWallpaperId(WallpaperManager.FLAG_SYSTEM)
                     if (id < 0) return@withContext null
-                    val cache = launcher.externalCacheDir ?: return@withContext null
-                    if (File(cache, "prepare-wallpaper-frame").delete()) return@withContext id to null
-                    loadFrame(cache, id)?.let { id to it }
+                    val cache = launcher.externalCacheDir
+                    if (cache != null && File(cache, "prepare-wallpaper-frame").delete()) return@withContext id to null
+                    val imported = cache?.let { File(it, "home-wallpaper-$id.png") }
+                    val manual = if (imported?.isFile == true) loadFrame(imported, id) else null
+                    (manual ?: auto.load(id) ?: loadFrame(null, id))?.let { id to it }
                 } ?: return@launch
                 wallpaperId = setup.first
                 frame = setup.second
@@ -53,10 +63,9 @@ internal class HomeWallpaperFrame(private val launcher: LawnchairLauncher) {
         }
     }
 
-    private fun loadFrame(cache: File, id: Int): Bitmap? {
-        val incoming = File(cache, "home-wallpaper-$id.png")
-        val local = File(launcher.noBackupFilesDir, incoming.name)
-        val source = if (incoming.isFile) incoming else local
+    private fun loadFrame(incoming: File?, id: Int): Bitmap? {
+        val local = File(launcher.noBackupFilesDir, "home-wallpaper-$id.png")
+        val source = if (incoming?.isFile == true) incoming else local
         if (!source.isFile) return null
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(source.path, options)
@@ -65,15 +74,16 @@ internal class HomeWallpaperFrame(private val launcher: LawnchairLauncher) {
         options.inSampleSize = 2
         val bitmap = BitmapFactory.decodeFile(source.path, options) ?: return null
         if (source == incoming) {
-            incoming.copyTo(local, overwrite = true)
-            incoming.delete()
+            source.copyTo(local, overwrite = true)
+            source.delete()
+            auto.forget()
             Log.i(TAG, "Imported local Home wallpaper frame")
         }
         bitmap.prepareToDraw()
         return bitmap
     }
 
-    // One-shot ADB setup. The launcher never captures the screen. A local marker requests
+    // Manual fallback. The launcher never captures the screen. A local marker requests
     // a short, unobstructed view for an on-device screencap into the app's cache.
     private fun exposeWallpaper() {
         if (!launcher.hasWindowFocus() || root.alpha != 1f) return
@@ -91,6 +101,41 @@ internal class HomeWallpaperFrame(private val launcher: LawnchairLauncher) {
         bars.hide(Type.systemBars())
         Log.i(TAG, "Wallpaper exposed for local setup")
     }
+
+    // A playlist can change without a new wallpaper ID or a colors callback.
+    // Wait until Home is stable, then occasionally check again while it stays visible.
+    fun onResume() {
+        refresh?.cancel()
+        refresh = launcher.lifecycleScope.launch {
+            setupJob?.join()
+            delay(1200)
+            while (isActive) {
+                if (canRefresh()) {
+                    val width = root.width
+                    val height = root.height
+                    val previous = frame
+                    val previousId = wallpaperId
+                    val next = withContext(Dispatchers.IO) {
+                        auto.capture(manager, width, height, previousId, previous)
+                    }
+                    if (next != null && canRefresh() && root.width == width && root.height == height &&
+                        manager.getWallpaperId(WallpaperManager.FLAG_SYSTEM) == next.first
+                    ) {
+                        wallpaperId = next.first
+                        frame = next.second
+                        withContext(Dispatchers.IO) { auto.save(next.first, next.second) }
+                    }
+                }
+                delay(60_000)
+            }
+        }
+    }
+
+    private fun canRefresh() =
+        launcher.hasWindowFocus() && root.display?.displayId == Display.DEFAULT_DISPLAY &&
+            root.alpha == 1f && fade == null && restoreUi == null &&
+            launcher.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false &&
+            launcher.getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_HOME) == true
 
     fun showWhileResuming() {
         val bitmap = frame ?: return
@@ -114,6 +159,8 @@ internal class HomeWallpaperFrame(private val launcher: LawnchairLauncher) {
     }
 
     fun clear() {
+        refresh?.cancel()
+        refresh = null
         root.removeCallbacks(startFade)
         // end() also runs the cleanup listener if Home paused before start().
         fade?.end()

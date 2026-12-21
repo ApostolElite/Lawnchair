@@ -539,6 +539,7 @@ class LawnchairLauncher : QuickstepLauncher() {
 
     override fun onResume() {
         super.onResume()
+        wallpaperFrame?.onResume()
         restartIfPending()
         refreshPredictionContainersFromModel()
 
