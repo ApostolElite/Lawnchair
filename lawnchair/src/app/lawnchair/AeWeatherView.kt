@@ -49,7 +49,8 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
     private var hourly = emptyList<Pair<AeHour,String>>()
     private var lastTick = 0L
     private var elapsed = 0f
-    private val drops = List(420) {
+    private val snowfall = AeSnow()
+    private val drops = List(210) {
         floatArrayOf(RandomHolder.nextFloat() * 960, RandomHolder.nextFloat() * 860, RandomHolder.nextFloat())
     }
     private val frame = object : Runnable {
@@ -59,15 +60,10 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
             val dt = (now - lastTick).coerceIn(0L, 100L) / 1000f
             lastTick = now
             elapsed += dt
-            if (isWet()) {
+            if (particles && isWet() && !snow(weather)) {
                 val speed = breeze()
                 for (p in drops) {
-                    val depth = when {
-                        !snow(weather) -> .75f + p[2]
-                        p[2] < .566f -> 1f
-                        p[2] < .921f -> 2f
-                        else -> 3f
-                    }
+                    val depth = .75f + p[2]
                     p[0] = (p[0] + (speed + 12 * sin(elapsed * 2 + p[2] * 25)) * dt * depth + 960) % 960
                     p[1] = (p[1] + fall() * dt * depth) % 860
                 }
@@ -264,7 +260,7 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
         brush.color = color
         brush.textAlign = align
         brush.typeface = if (thin) clockFace else normal
-        brush.textScaleX = if (thin) 1.03f else .98f
+        brush.textScaleX = if (thin) 1.07f else if (size == 28f) 1.02f else .98f
         brush.textSize = size
         val w = brush.measureText(s)
         if (w > max) brush.textSize = size * max / w
@@ -375,14 +371,29 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
                     dial.quadTo(x+40,120f,x+12,130f)
                     dial.close()
                 }
+                '6' -> {
+                    dial.moveTo(x+131,84f)
+                    dial.cubicTo(x+55,57f,x+17,126f,x+17,202f)
+                    dial.cubicTo(x+17,258f,x+41,290f,x+81,290f)
+                    dial.cubicTo(x+118,290f,x+143,261f,x+143,221f)
+                    dial.cubicTo(x+143,155f,x+73,138f,x+37,186f)
+                    dial.cubicTo(x+41,126f,x+71,77f,x+131,103f)
+                    dial.close()
+                    dial.moveTo(x+37,219f)
+                    dial.cubicTo(x+37,198f,x+56,176f,x+81,176f)
+                    dial.cubicTo(x+110,176f,x+124,197f,x+124,222f)
+                    dial.cubicTo(x+124,250f,x+107,273f,x+81,273f)
+                    dial.cubicTo(x+52,273f,x+37,246f,x+37,219f)
+                    dial.close()
+                }
                 '2' -> {
                     dial.moveTo(x+22,97f)
                     dial.cubicTo(x+55,65f,x+131,67f,x+131,130f)
-                    dial.cubicTo(x+131,196f,x+39,208f,x+33,270f)
+                    dial.cubicTo(x+131,202f,x+36,207f,x+33,270f)
                     dial.lineTo(x+136,270f)
                     dial.lineTo(x+136,287f)
                     dial.lineTo(x+14,287f)
-                    dial.cubicTo(x+12,203f,x+112,192f,x+112,131f)
+                    dial.cubicTo(x+11,205f,x+112,187f,x+112,131f)
                     dial.cubicTo(x+112,84f,x+53,84f,x+22,118f)
                     dial.close()
                 }
@@ -427,12 +438,16 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
 
     private fun precipitation(c: Canvas) {
         val count = when (weather) {
-            71 -> strength * 3
-            73,77,85 -> strength * 4
-            75,86 -> strength * 6
+            71 -> strength * 5
+            73,77,85 -> strength * 19 / 3
+            75,86 -> strength * 9
             51,61,80 -> strength / 2
             65,82,99 -> strength * 2
             else -> strength
+        }
+        if (snow(weather)) {
+            snowfall.draw(c,brush,elapsed,count,wind,gust)
+            return
         }
         val slope = breeze() / fall()
         for (i in 0 until count.coerceAtMost(drops.size)) {
@@ -445,7 +460,7 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
             val v = (y-213)/175
             val fade = 1f - .6f*exp(-(u*u*u*u*u*u + v*v*v*v*v*v))
             brush.color = Color.argb(((75+115*z)*fade).toInt(),244,251,255)
-            if (snow(weather) || weather == 99 || weather == 96) {
+            if (weather == 99 || weather == 96) {
                 val r = (if (z < .566f) .65f else if (z < .921f) 1.35f else 2.4f) * (.7f + (z*37)%1f)
                 if (z > .566f) {
                     val alpha = brush.alpha
@@ -528,7 +543,8 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
         val moving = live && animate
         val t = if (moving) elapsed else 0f
         c.save()
-        c.translate(x+4*sin(t*.9f),y)
+        val sway = if (snow(code)) (1-cos(t*.62831855f))*4*sign(wind) else 4*sin(t*.9f)
+        c.translate(x+sway,y)
         c.scale(size,size)
         brush.color = Color.WHITE
         if (code in 0..2) {
@@ -570,11 +586,15 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
         } else if (code > 0) {
             if (code >= 51) {
                 val ice = code == 56 || code == 57 || code == 66 || code == 67 || code == 96 || code == 99
-                val drift = if (moving) breeze().coerceIn(-180f,180f)*.18f else 0f
+                val drift = when {
+                    !moving -> 0f
+                    snow(code) -> (1-cos(t*.62831855f))*19*(wind/4).coerceIn(-1f,1f)
+                    else -> breeze().coerceIn(-180f,180f)*.18f
+                }
                 repeat(if (moving) 12 else 3) { i ->
                     val phase = (t*(if (snow(code)) .6f + .1f*(i%3) else 1.65f) + i*.371f) % 1f
                     val u = if (moving) (i*37%85)-46f + drift*phase*phase + 2*sin(6*phase+i) else (i-1)*26f
-                    val v = if (moving) 16+58*phase else if (i==1) 47f else 37f
+                    val v = if (moving) 15.45f+58.18f*phase else if (i==1) 47f else 37f
                     val opacity = if (moving) minOf(1f,(1-phase)*5,phase*9) else 1f
                     brush.color = Color.argb((opacity*255).toInt(),231,246,255)
                     brush.strokeWidth = if (moving) 2.4f else 3.5f

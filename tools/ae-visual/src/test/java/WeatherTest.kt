@@ -47,6 +47,18 @@ class WeatherTest {
         }
         update.invoke(glass,AeGlassState.blur(wallpaper))
         val current = render("glass")
+        val frames = File("frames").apply { mkdirs() }
+        set("gust",6f)
+        for (i in 0 until 300) {
+            set("elapsed",i/30f)
+            val frame = wallpaper.copy(Bitmap.Config.ARGB_8888,true)
+            view.draw(Canvas(frame))
+            File(frames,"%03d.jpg".format(i)).outputStream().use {
+                frame.compress(Bitmap.CompressFormat.JPEG,96,it)
+            }
+            frame.recycle()
+        }
+        set("elapsed",0f)
         set("shade",0)
         val clear = render("zero")
         set("shade",40)
