@@ -19,8 +19,6 @@ plugins {
     alias(libs.plugins.diffplug.spotless)
 }
 
-def aeSideBySide = providers.gradleProperty("aeSideBySide").orNull == "true"
-
 allprojects {
     plugins.withType(AndroidBasePlugin).configureEach {
         android {
@@ -131,19 +129,11 @@ final def buildCommit = providers.exec {
     commandLine('git', 'rev-parse', '--short=7', 'HEAD')
 }.standardOutput.asText.get().trim()
 
-final def ciBuild = System.getenv("CI") == "true"
-final def ciRef = System.getenv("GITHUB_REF") ?: ""
-final def ciRunNumber = System.getenv("GITHUB_RUN_NUMBER") ?: ""
-final def isReleaseBuild = ciBuild
-        && (ciRef.endsWith("-alpha")
-        || ciRef.endsWith("-beta")
-        || ciRef.endsWith("-rc")
-        || ciRef.endsWith("-stable"))
-final def devReleaseName = ciBuild ? "Dev.(#${ciRunNumber})" : "Dev.(${buildCommit})"
-
-final def version = "16"
-final def releaseName = "Beta 1"
-final def versionDisplayName = "${version}.${isReleaseBuild ? releaseName : devReleaseName}"
+// The AE workflow run number increases independently of the upstream release.
+final int aeBuild = providers.environmentVariable("GITHUB_RUN_NUMBER").getOrElse("0").toInteger()
+final def releaseName = "16.0 Beta 1"
+// Runs 1–11 were previews. Run 12 starts the permanent signing series at VER 1.1.
+final def versionDisplayName = aeBuild >= 12 ? "${releaseName} (VER 1.${aeBuild - 11})" : "${releaseName} (local)"
 final def majorVersion = versionDisplayName.split("\\.")[0]
 
 final def quickstepMinSdk = "35"
@@ -156,7 +146,7 @@ android {
          * Lawnchair Launcher 16.0 Beta 1.0
          * see https://docs.lawnchair.app/developers/standards/development-workflow#versioning-scheme
          */
-        versionCode 16_00_02_01_00
+        versionCode(16_00_02_01_00 + aeBuild)
         versionName "${versionDisplayName}"
         buildConfigField "String", "VERSION_DISPLAY_NAME", "\"${versionDisplayName}\""
         buildConfigField "String", "MAJOR_VERSION", "\"${majorVersion}\""
@@ -238,7 +228,7 @@ android {
         }
 
         release {
-            resValue("string", "derived_app_name", aeSideBySide ? "Lawnchair AE Beta 1" : "Lawnchair AE")
+            resValue("string", "derived_app_name", "Lawnchair AE")
             minifyEnabled true
             shrinkResources true
             pseudoLocalesEnabled false
@@ -269,7 +259,7 @@ android {
         }
 
         github {
-            applicationId(aeSideBySide ? 'app.lawnchair.apostolelite.ae16.beta1' : 'app.lawnchair.apostolelite.ae16')
+            applicationId 'app.lawnchair.apostolelite.ae'
             dimension "channel"
         }
 

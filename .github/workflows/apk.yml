@@ -3,19 +3,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      side_by_side:
-        description: Install Beta 1 alongside the previous AE preview
-        type: boolean
-        default: false
 permissions:
   contents: read
 jobs:
   apk:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    env:
-      ORG_GRADLE_PROJECT_aeSideBySide: ${{ inputs.side_by_side && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -28,29 +21,66 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
       - name: Assemble release variant
         run: ./gradlew assembleLawnWithQuickstepGithubRelease --stacktrace --max-workers=2
-      - name: Check APK signature and package
+      - name: Prepare single APK
         shell: bash
         run: |
           set -euo pipefail
           mapfile -t files < <(find build/outputs/apk -type f -name '*.apk')
           test "${#files[@]}" = 1
-          cp "${files[0]}" Lawnchair-AE.apk
-          tools="$ANDROID_HOME/build-tools/37.0.0"
-          "$tools/apksigner" verify --print-certs Lawnchair-AE.apk
-          package=app.lawnchair.apostolelite.ae16
-          if [[ "$ORG_GRADLE_PROJECT_aeSideBySide" == true ]]; then
-            package+=.beta1
-          fi
-          "$tools/aapt2" dump packagename Lawnchair-AE.apk | grep -Fx "$package"
+          cp "${files[0]}" build.apk
+      - uses: actions/upload-artifact@v6
+        with:
+          name: intermediate-apk
+          path: build.apk
+          retention-days: 1
+          if-no-files-found: error
+  sign:
+    needs: apk
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: intermediate-apk
+      - name: Sign on a clean runner without checking out the source
+        shell: bash
+        env:
+          STORE_B64: ${{ secrets.AE_SIGNING_STORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.AE_SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          store=$(mktemp "$RUNNER_TEMP/ae.XXXXXXXX")
+          trap 'rm -f "$store"' EXIT
+          printf '%s' "$STORE_B64" | base64 --decode > "$store"
+          unset STORE_B64
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/apksigner" sign --ks "$store" --ks-type PKCS12 \
+            --ks-key-alias lawnchair-ae --ks-pass env:STORE_PASSWORD \
+            --out Lawnchair-AE.apk build.apk
+      - name: Verify permanent certificate, package and version
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/apksigner" verify --print-certs Lawnchair-AE.apk | tee cert.txt
+          grep -Fix 'Signer #1 certificate SHA-256 digest: a0872c0dddf4936a056a861d7ed805ffc8f95c84b7e8926816f800c47b4720e4' cert.txt
+          "$tools/aapt2" dump badging Lawnchair-AE.apk > badging.txt
+          grep -F "package: name='app.lawnchair.apostolelite.ae'" badging.txt
+          grep -F "versionCode='$((1600020100 + GITHUB_RUN_NUMBER))'" badging.txt
+          grep -F "versionName='16.0 Beta 1 (VER 1.$((GITHUB_RUN_NUMBER - 11)))'" badging.txt
           sha256sum Lawnchair-AE.apk > Lawnchair-AE.apk.sha256
       - uses: actions/upload-artifact@v6
         with:
           name: Lawnchair-AE
-          path: Lawnchair-AE.apk*
+          path: |
+            Lawnchair-AE.apk
+            Lawnchair-AE.apk.sha256
           if-no-files-found: error
   preview:
     if: github.repository == 'ApostolElite/Lawnchair' && github.ref == 'refs/heads/main' && github.event_name == 'push'
-    needs: apk
+    needs: sign
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -65,5 +95,5 @@ jobs:
           sha256sum -c Lawnchair-AE.apk.sha256
           gh release create "ae-16-preview-$GITHUB_RUN_ID" Lawnchair-AE.apk Lawnchair-AE.apk.sha256 \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-            --title "Lawnchair AE 16 · Preview $GITHUB_RUN_NUMBER" \
-            --notes "Unofficial test build for Motorola Recents → Home. The workaround needs device testing. Installs separately from Lawnchair. Uses a temporary CI signing key. Later test builds may require backing up the layout and uninstalling this preview."
+            --title "Lawnchair AE 16.0 Beta 1 (VER 1.$((GITHUB_RUN_NUMBER - 11)))" \
+            --notes "Unofficial Lawnchair AE build. Updates signed AE builds starting with VER 1.1. Import a layout backup when moving from an older preview."
