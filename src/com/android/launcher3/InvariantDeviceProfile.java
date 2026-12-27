@@ -301,8 +301,8 @@ public class InvariantDeviceProfile {
         mPrefs = prefs;
         mThemeManager = themeManager;
 
-        String gridName = prefs.get(GRID_NAME);
-        initGrid(context, gridName);
+        // Use the same base profile as onConfigChanged for custom Lawnchair grids.
+        initGrid(context, getCurrentGridName(context));
 
         dc.setPriorityListener(
                 (displayContext, info, flags) -> {
