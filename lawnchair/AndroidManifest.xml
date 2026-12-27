@@ -63,7 +63,10 @@
     <application>
         <activity android:name="app.lawnchair.AeWeatherSettings"
             android:theme="@android:style/Theme.Material.NoActionBar"
-            android:label="Погода AE" android:exported="true" />
+            android:label="Погода AE" android:exported="false"
+            android:taskAffinity="${applicationId}.weather"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask" />
         <receiver android:name="app.lawnchair.AeWeatherProvider"
             android:label="Часы и погода AE" android:exported="false">
             <intent-filter>

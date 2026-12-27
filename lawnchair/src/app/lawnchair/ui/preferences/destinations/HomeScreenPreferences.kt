@@ -90,6 +90,12 @@ fun HomeScreenPreferences(
         }
 
         PreferenceGroup(heading = stringResource(id = R.string.general_label)) {
+            ClickablePreference(
+                label = "Часы и погода AE",
+                onClick = {
+                    context.startActivity(android.content.Intent(context, app.lawnchair.AeWeatherSettings::class.java))
+                },
+            )
             val addIconToHomeAdapter = prefs.addIconToHome.getAdapter()
             val isDeckLayoutAdapter = prefs2.deckLayout.getAdapter()
             ExpandAndShrink(visible = !isDeckLayoutAdapter.state.value) {

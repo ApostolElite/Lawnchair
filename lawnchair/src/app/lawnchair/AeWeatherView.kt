@@ -149,6 +149,7 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
             battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) in 0..20)
         fps = if (saving || !android.animation.ValueAnimator.areAnimatorsEnabled()) 0 else prefs.getInt("fps",24)
         val effects = fps > 0 && prefs.getBoolean("effects", true) && weather >= 0
+        if (effects && !isWet()) fps = min(fps, 12)
         if (effects != animate) {
             animate = effects
             removeCallbacks(frame)
@@ -184,16 +185,22 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
     private fun update() {
         val now = System.currentTimeMillis()
         minute = now / 60000
+        val zone = if (prefs.getBoolean("cityTime", false)) cityZone else TimeZone.getDefault()
         val date = Date(now)
-        clockText = SimpleDateFormat("HH:mm", ru).format(date)
-        dateText = SimpleDateFormat("EEEE, d MMMM", ru).format(date).replaceFirstChar { it.uppercase() }
+        clockText = SimpleDateFormat("HH:mm", ru).apply { timeZone = zone }.format(date)
+        dateText = SimpleDateFormat("EEEE, d MMMM", ru).apply { timeZone = zone }.format(date).replaceFirstChar { it.uppercase() }
         val f = forecast
         val demo = prefs.getInt("scene",-1)
         val stale = f != null && now - f.now.epoch > 3 * 3600000
         weather = if (demo >= 0) demo else f?.now?.code ?: -1
         day = f?.now?.day ?: true
-        wind = if (demo >= 0) 3f else -(f?.wind ?: 0f) * sin((f?.direction ?: 0) * PI.toFloat() / 180)
-        gust = if (demo >= 0) 8f else ((f?.gust ?: 0f) - (f?.wind ?: 0f)).coerceAtLeast(0f)
+        val lateral = -sin((f?.direction ?: 0) * PI.toFloat() / 180)
+        wind = when {
+            demo == 75 -> 11f
+            demo >= 0 -> 3f
+            else -> (f?.wind ?: 0f) * lateral
+        }
+        gust = if (demo >= 0) 8f else ((f?.gust ?: 0f) - (f?.wind ?: 0f)).coerceAtLeast(0f) * abs(lateral)
         strength = prefs.getInt("strength", 60)
         particles = prefs.getBoolean("particles", true)
         shade = prefs.getInt("shade",45)
@@ -215,9 +222,11 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
             else -> if (prefs.contains("failed")) "Нет связи · нажми для настроек" else "Загрузка прогноза…"
         }
         detail = if (demo >= 0 || f == null) condition else condition + "  ·  Ощущается " + temp(f.feels)
-        val format = SimpleDateFormat("HH:mm",ru).apply { timeZone = cityZone }
+        val format = SimpleDateFormat("HH:mm",ru).apply { timeZone = zone }
         hourly = f?.hours.orEmpty().filter { it.epoch > now }.take(5).map { it to format.format(Date(it.epoch)) }
-        contentDescription = listOf(clockText,dateText,city,tempText,detail,"Настройки погоды").joinToString(", ")
+        val summary = hourly.joinToString(", ") { (hour, time) -> "$time ${temp(hour.temp)}" }
+        contentDescription = listOf(clockText, dateText, city, tempText, detail, summary, "Настройки погоды")
+            .filter { it.isNotBlank() }.joinToString(", ")
         invalidate()
     }
     private fun temp(t: Int) = t.toString().replace('-', '−') + "°"
@@ -338,7 +347,8 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
                     if (frozen) c.drawCircle(u,v,3.8f,brush)
                     else {
                         brush.strokeWidth = 3.5f
-                        c.drawLine(u,v,u-3,v+11,brush)
+                        val drift = if (live && animate) breeze() * 11f / fall() else 0f
+                        c.drawLine(u,v,u+drift,v+11,brush)
                     }
                 }
             }
