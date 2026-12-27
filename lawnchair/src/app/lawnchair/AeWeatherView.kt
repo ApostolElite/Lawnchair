@@ -49,6 +49,9 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
     private var hourly = emptyList<Pair<AeHour,String>>()
     private var lastTick = 0L
     private var elapsed = 0f
+    private var mmPerHour: Float? = null
+    private var snowShift = 0f
+    private var snowLift = 0f
     private val snowfall = AeSnow()
     private val drops = List(210) {
         floatArrayOf(RandomHolder.nextFloat() * 960, RandomHolder.nextFloat() * 860, RandomHolder.nextFloat())
@@ -59,15 +62,7 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
             val now = SystemClock.uptimeMillis()
             val dt = (now - lastTick).coerceIn(0L, 100L) / 1000f
             lastTick = now
-            elapsed += dt
-            if (particles && isWet() && !snow(weather)) {
-                val speed = breeze()
-                for (p in drops) {
-                    val depth = .75f + p[2]
-                    p[0] = (p[0] + (speed + 12 * sin(elapsed * 2 + p[2] * 25)) * dt * depth + 960) % 960
-                    p[1] = (p[1] + fall() * dt * depth) % 860
-                }
-            }
+            advance(dt)
             invalidate()
             postDelayed(this, 1000L / fps)
         }
@@ -181,6 +176,24 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
             invalidate()
         }
     }
+    // Integrate velocity so a change of tilt never repositions the whole field at once.
+    internal fun advance(dt: Float) {
+        elapsed += dt
+        if (!particles || !isWet()) return
+        if (snow(weather)) {
+            snowShift = (snowShift - tilt * 165f * dt) % 960f
+            snowLift = (snowLift + pitch * 36f * dt) % 1180f
+            return
+        }
+        val speed = breeze()
+        val vertical = fall()
+        for (p in drops) {
+            val depth = .75f + p[2]
+            p[0] = (p[0] + (speed + 12 * sin(elapsed * 2 + p[2] * 25)) * dt * depth + 960) % 960
+            p[1] = (p[1] + vertical * dt * depth) % 860
+        }
+    }
+
     override fun onSensorChanged(event: SensorEvent) {
         if (!listening) return
         SensorManager.getRotationMatrixFromVector(matrix, event.values)
@@ -215,6 +228,7 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
             else -> (f?.wind ?: 0f) * lateral
         }
         gust = if (demo >= 0) 8f else ((f?.gust ?: 0f) - (f?.wind ?: 0f)).coerceAtLeast(0f) * abs(lateral)
+        mmPerHour = if (demo < 0) f?.mmPerHour else null
         strength = prefs.getInt("strength", 60)
         particles = prefs.getBoolean("particles", true)
         shade = prefs.getInt("shade",40)
@@ -246,14 +260,14 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
     private fun temp(t: Int) = t.toString().replace('-', '−') + "°"
     private fun isWet() = weather >= 51
     private fun snow(code: Int) = code in 71..77 || code == 85 || code == 86
-    private fun fall() = when {
+    private fun fall() = (1 + pitch * .25f) * when {
         snow(weather) -> 118f
         weather == 96 || weather == 99 -> 420f
         weather < 60 -> 300f
         else -> 645f
     }
     private fun breeze() = (wind + sign(wind) * gust * (.5f + .5f * sin(elapsed * 1.3f)).pow(3))
-        .coerceIn(-22f,22f) * 18f
+        .coerceIn(-22f,22f) * 18f - tilt * 345f
 
     private fun text(c: Canvas, s: String, x: Float, y: Float, size: Float, max: Float,
                      align: Paint.Align = Paint.Align.CENTER, thin: Boolean = false, color: Int = 0xfff6f9ff.toInt()) {
@@ -436,8 +450,13 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
         c.restore()
     }
 
-    private fun precipitation(c: Canvas) {
-        val count = when (weather) {
+    internal fun particleCount(): Int {
+        // Water equivalent per hour. Bound work for extreme downpours.
+        mmPerHour?.let { rate ->
+            val density = if (snow(weather)) 380f else 20f
+            return (rate * density * strength / 60f).coerceIn(0f,if (snow(weather)) 900f else drops.size.toFloat()).roundToInt()
+        }
+        return when (weather) {
             71 -> strength * 5
             73,77,85 -> strength * 19 / 3
             75,86 -> strength * 9
@@ -445,8 +464,12 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
             65,82,99 -> strength * 2
             else -> strength
         }
+    }
+
+    private fun precipitation(c: Canvas) {
+        val count = particleCount()
         if (snow(weather)) {
-            snowfall.draw(c,brush,elapsed,count,wind,gust)
+            snowfall.draw(c,brush,elapsed,count,wind,gust,snowShift,snowLift,tilt)
             return
         }
         val slope = breeze() / fall()
@@ -588,10 +611,12 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
                 val ice = code == 56 || code == 57 || code == 66 || code == 67 || code == 96 || code == 99
                 val drift = when {
                     !moving -> 0f
-                    snow(code) -> (1-cos(t*.62831855f))*19*(wind/4).coerceIn(-1f,1f)
+                    snow(code) -> (1-cos(t*.62831855f))*19*(wind/4).coerceIn(-1f,1f) - tilt*26f
                     else -> breeze().coerceIn(-180f,180f)*.18f
                 }
-                repeat(if (moving) 12 else 3) { i ->
+                val amount = if (mmPerHour == null) 12 else
+                    (particleCount() * 12f / (if (snow(code)) 380 else 60)).roundToInt().coerceIn(0,20)
+                repeat(if (moving) amount else 3) { i ->
                     val phase = (t*(if (snow(code)) .6f + .1f*(i%3) else 1.65f) + i*.371f) % 1f
                     val u = if (moving) (i*37%85)-46f + drift*phase*phase + 2*sin(6*phase+i) else (i-1)*26f
                     val v = if (moving) 15.45f+58.18f*phase else if (i==1) 47f else 37f
@@ -603,7 +628,7 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
                         snow(code) && i%3==0 -> flake(c,u,v,5f,i+phase*2)
                         snow(code) -> c.drawCircle(u,v,2.1f,brush)
                         ice -> c.drawCircle(u,v,4f,brush)
-                        else -> c.drawLine(u,v-6,u+drift*.22f-4,v+6,brush)
+                        else -> c.drawLine(u,v-6,u+drift*.22f,v+6,brush)
                     }
                 }
             }

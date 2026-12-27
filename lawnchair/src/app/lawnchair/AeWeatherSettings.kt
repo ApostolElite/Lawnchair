@@ -77,7 +77,7 @@ class AeWeatherSettings : Activity(), SharedPreferences.OnSharedPreferenceChange
         label("Энергопотребление", 21f)
         select("fps", "Частота анимации", listOf(0, 12, 24, 30), 24,
             listOf("Статично", "12 кадров/с", "24 кадра/с", "30 кадров/с"))
-        toggle("tilt", "Объём при наклоне", true)
+        toggle("tilt", "Наклон влияет на объём и осадки", true)
         toggle("effects", "Анимация погоды", true)
         toggle("particles", "Осадки на фоне часов", true)
         toggle("save", "Остановить эффекты при заряде ≤ 20%", true)
@@ -87,7 +87,7 @@ class AeWeatherSettings : Activity(), SharedPreferences.OnSharedPreferenceChange
         toggle("cityTime", "Часы и прогноз по времени Новосибирска", false)
         label("Если выключено, часы и прогноз используют время телефона.")
         label("Внешний вид", 21f)
-        select("strength", "Интенсивность эффектов", listOf(30,60,100), 60, listOf("Слабая","Средняя","Высокая"))
+        select("strength", "Множитель осадков по прогнозу", listOf(30,60,100), 60, listOf("50%","100%","167%"))
         select("shade", "Затемнение карточки", listOf(0,15,25,40,45,65,85), 40, listOf("0%","15%","25%","Как в видео · 39,6%","45%","65%","85%"))
         select("clock", "Размер часов", listOf(75,90,100,110), 100, listOf("75%","90%","100%","110%"))
         select("scene", "Предпросмотр эффектов", aeCodes.toList(), -1, aeScenes)

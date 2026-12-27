@@ -22,7 +22,7 @@ class WeatherTest {
         val dir = File("render").apply { mkdirs() }
         val wallpaper = checkNotNull(BitmapFactory.decodeFile("fixtures/mountains.jpg"))
         val view = AeWeatherView(RuntimeEnvironment.getApplication())
-        fun set(key: String, value: Any) = view.field(key).set(view, value)
+        fun set(key: String, value: Any?) = view.field(key).set(view, value)
         fun exact(n: Int) = View.MeasureSpec.makeMeasureSpec(n, View.MeasureSpec.EXACTLY)
         view.measure(exact(900),exact(781))
         view.layout(0,0,900,781)
@@ -91,13 +91,54 @@ class WeatherTest {
         val mean = error.toDouble()/samples
         report.appendText("Mean RGB error on background strips = $mean over $samples channels\n")
         update.invoke(glass,AeGlassState.blur(wallpaper))
-        for ((i,code) in listOf(0,2,3,45,51,63,82,73,75,95,99,67).withIndex()) {
-            set("clockText","%02d:%02d".format(i*2, i*5))
-            set("day",i%2==0)
+        set("mmPerHour",0f)
+        check(view.particleCount() == 0)
+        set("mmPerHour",.5f)
+        check(view.particleCount() == 190)
+        set("mmPerHour",1f)
+        check(view.particleCount() == 380)
+        set("tilt",1f)
+        view.advance(.1f)
+        check(view.field("snowShift").getFloat(view) < 0f)
+        set("tilt",-1f)
+        view.advance(.1f)
+        check(view.field("snowShift").getFloat(view) == 0f)
+        set("weather",63)
+        check(view.particleCount() == 20)
+        set("mmPerHour",2f)
+        check(view.particleCount() == 40)
+        val reel = File("conditions").apply { mkdirs() }
+        val names = listOf("Морось","Дождь","Ливень","Гроза","Град","Ледяной дождь",
+            "Снег","Метель","Ясно","Малооблачно","Облачно","Туман")
+        val temps = listOf(9,12,16,19,10,-1,-14,-18,18,16,11,4)
+        val rates = listOf(.4f,2f,9f,5f,7f,1.5f,.5f,2f,0f,0f,0f,0f)
+        var index = 0
+        for ((i,code) in listOf(51,63,82,95,99,67,73,75,0,2,3,45).withIndex()) {
+            val temp = temps[i]
+            set("day",true)
             set("weather",code)
-            set("elapsed",i*.55f)
-            set("tilt",if (i%2==0) -.8f else .8f)
-            render("scene-$code")
+            set("mmPerHour",rates[i])
+            set("tempText","$temp°".replace('-','−'))
+            set("detail",(names[i]+"  ·  По ощущениям "+(temp-2)+"°").replace('-','−'))
+            set("wind",if (code == 75) 10f else 2f)
+            set("gust",if (code == 75) 7f else 2f)
+            set("hourly",List(5) { h ->
+                AeHour(0,temp-h/2,if (h<3) code else 3,h<3) to "${17+h}:00"
+            })
+            set("elapsed",0f)
+            repeat(if (i<8) 90 else 45) { n ->
+                val angle = n * 2 * Math.PI / 90
+                set("tilt",(.85*kotlin.math.sin(angle)).toFloat())
+                set("pitch",(.45*kotlin.math.sin(2*angle)).toFloat())
+                view.advance(1f/30)
+                if (n==15) render("scene-$code")
+                val frame = wallpaper.copy(Bitmap.Config.ARGB_8888,true)
+                view.draw(Canvas(frame))
+                File(reel,"%03d.jpg".format(index++)).outputStream().use {
+                    frame.compress(Bitmap.CompressFormat.JPEG,96,it)
+                }
+                frame.recycle()
+            }
         }
         check(mean < 3.0) { "Background differs from video by $mean levels per channel" }
     }

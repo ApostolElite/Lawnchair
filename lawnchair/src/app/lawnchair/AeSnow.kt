@@ -28,7 +28,8 @@ internal class AeSnow {
             2+(3*random()).toInt(),alpha*(.5f+.5f*random()))
     }
 
-    fun draw(c: Canvas, paint: Paint, seconds: Float, count: Int, wind: Float, gust: Float) {
+    fun draw(c: Canvas, paint: Paint, seconds: Float, count: Int, wind: Float, gust: Float,
+             shift: Float, lift: Float, tilt: Float) {
         val u = seconds / 10
         val tau = 6.2831855f
         val lateral = (wind / 4).coerceIn(-2.6f,2.6f)
@@ -40,8 +41,8 @@ internal class AeSnow {
             val drift = u - amplitude*sin(phase)/tau + .07f*sin(2*phase)/tau
             val wobble = f.phase + f.cycles*phase
             val dx = 960*drift*lateral*(if (f.z==2) 2 else 1)
-            val x = ((f.x+dx+(6+f.z*4)*sin(wobble)+40)%960+960)%960-30
-            val y = (f.y+1180*u*(f.z+1)+6*cos(wobble)+40)%1180-30
+            val x = ((f.x+dx+shift*(if (f.z==2) 2 else 1)+(6+f.z*4)*sin(wobble)+40)%960+960)%960-30
+            val y = ((f.y+(1180*u+lift)*(f.z+1)+6*cos(wobble)+40)%1180+1180)%1180-30
             if (y < 0 || y > 855 || x !in -6f..906f || (x in 110f..790f && y in 440f..810f)) continue
             val a = (x-450)/325
             val b = (y-213)/175
@@ -51,7 +52,7 @@ internal class AeSnow {
             val rx = f.r*.82f
             val ry = f.r*(1+.35f*bend)
             c.save()
-            c.rotate(-37.24f*bend*lateral.coerceIn(-1f,1f),x,y)
+            c.rotate(-37.24f*bend*lateral.coerceIn(-1f,1f)+tilt*40,x,y)
             c.drawOval(x-rx,y-ry,x+rx,y+ry,paint)
             c.restore()
             if (f.z > 0) {
