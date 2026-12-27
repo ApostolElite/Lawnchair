@@ -132,8 +132,8 @@ final def buildCommit = providers.exec {
 // The AE workflow run number increases independently of the upstream release.
 final int aeBuild = providers.environmentVariable("GITHUB_RUN_NUMBER").getOrElse("0").toInteger()
 final def releaseName = "16.0 Beta 1"
-// Runs 1–11 were previews. Run 12 starts the permanent signing series at VER 1.1.
-final def versionDisplayName = aeBuild >= 12 ? "${releaseName} (VER 1.${aeBuild - 11})" : "${releaseName} (local)"
+// Run 13 starts the verified signing series at VER 1.1.
+final def versionDisplayName = aeBuild >= 13 ? "${releaseName} (VER 1.${aeBuild - 12})" : "${releaseName} (local)"
 final def majorVersion = versionDisplayName.split("\\.")[0]
 
 final def quickstepMinSdk = "35"

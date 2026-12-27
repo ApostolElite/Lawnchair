@@ -65,11 +65,13 @@ jobs:
           set -euo pipefail
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           "$tools/apksigner" verify --print-certs Lawnchair-AE.apk | tee cert.txt
-          grep -Fix 'Signer #1 certificate SHA-256 digest: a0872c0dddf4936a056a861d7ed805ffc8f95c84b7e8926816f800c47b4720e4' cert.txt
+          # Build tools 37 prefix the certificate with the signature scheme (e.g. V3.0 Signer).
+          digest=$(awk '/certificate SHA-256 digest:/ {print tolower($NF)}' cert.txt | sort -u)
+          test "$digest" = a0872c0dddf4936a056a861d7ed805ffc8f95c84b7e8926816f800c47b4720e4
           "$tools/aapt2" dump badging Lawnchair-AE.apk > badging.txt
           grep -F "package: name='app.lawnchair.apostolelite.ae'" badging.txt
           grep -F "versionCode='$((1600020100 + GITHUB_RUN_NUMBER))'" badging.txt
-          grep -F "versionName='16.0 Beta 1 (VER 1.$((GITHUB_RUN_NUMBER - 11)))'" badging.txt
+          grep -F "versionName='16.0 Beta 1 (VER 1.$((GITHUB_RUN_NUMBER - 12)))'" badging.txt
           sha256sum Lawnchair-AE.apk > Lawnchair-AE.apk.sha256
       - uses: actions/upload-artifact@v6
         with:
@@ -95,5 +97,5 @@ jobs:
           sha256sum -c Lawnchair-AE.apk.sha256
           gh release create "ae-16-preview-$GITHUB_RUN_ID" Lawnchair-AE.apk Lawnchair-AE.apk.sha256 \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-            --title "Lawnchair AE 16.0 Beta 1 (VER 1.$((GITHUB_RUN_NUMBER - 11)))" \
+            --title "Lawnchair AE 16.0 Beta 1 (VER 1.$((GITHUB_RUN_NUMBER - 12)))" \
             --notes "Unofficial Lawnchair AE build. Updates signed AE builds starting with VER 1.1. Import a layout backup when moving from an older preview."
