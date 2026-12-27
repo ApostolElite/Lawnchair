@@ -17,6 +17,7 @@
 package app.lawnchair
 
 import android.animation.AnimatorSet
+import android.animation.ValueAnimator
 import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
@@ -29,7 +30,9 @@ import android.util.Pair
 import android.view.Display
 import android.view.View
 import android.view.ViewTreeObserver
+import android.view.animation.DecelerateInterpolator
 import android.window.SplashScreen
+import androidx.core.animation.doOnEnd
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.doOnPreDraw
@@ -65,6 +68,7 @@ import com.android.launcher3.LauncherSettings.Favorites.CONTAINER_WIDGETS_PREDIC
 import com.android.launcher3.LauncherState
 import com.android.launcher3.R
 import com.android.launcher3.Utilities
+import com.android.launcher3.dragndrop.DragLayer
 import com.android.launcher3.folder.FolderIcon
 import com.android.launcher3.model.data.ItemInfo
 import com.android.launcher3.model.data.PredictedContainerInfo
@@ -99,7 +103,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
 class LawnchairLauncher : QuickstepLauncher() {
-    private var pendingHomeReveal: Runnable? = null
+    private var homeReveal: ValueAnimator? = null
     private var wallpaperFrame: HomeWallpaperFrame? = null
     private val defaultOverlay by unsafeLazy { OverlayCallbackImpl(this) }
     private val prefs by unsafeLazy { PreferenceManager.getInstance(this) }
@@ -276,8 +280,8 @@ class LawnchairLauncher : QuickstepLauncher() {
         if (intent != null) handleMotorolaHomeReturn(intent)
     }
 
-    // Motorola Quickstep exposes Home for one frame before the system CLOSE
-    // animation takes over. Android may also mark a background task as brought to front.
+    // Shell can return from Motorola Recents with either OPEN (Home) or CLOSE
+    // (Back / tapping outside the card). The two paths can deliver identical flags.
     private fun handleMotorolaHomeReturn(intent: Intent) {
         if (Build.VERSION.SDK_INT < 35 ||
             !Build.MANUFACTURER.equals("motorola", ignoreCase = true) ||
@@ -293,43 +297,51 @@ class LawnchairLauncher : QuickstepLauncher() {
             workspace.currentPage = page
         }
 
-        // Motorola Recents sends NEW_TASK. ActivityStarter may add BROUGHT_TO_FRONT
-        // when an app was on top. Normal Home on this device has additional flags.
+        // Keep the Wallpaper Engine startup cover independent of the icon animation.
         val launchFlags = intent.flags and Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT.inv()
         if (launchFlags != Intent.FLAG_ACTIVITY_NEW_TASK) {
             wallpaperFrame?.showWhileResuming()
-            return
         }
         val scale = Settings.Global.getFloat(contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f)
-        if (scale == 0f) return
+        if (scale <= 0f || !ValueAnimator.areAnimatorsEnabled() || homeReveal != null) return
 
-        val content = rootView
-        if (content.alpha != 1f) return
+        val layer = dragLayer
+        if (rootView.alpha != 1f || layer.scaleX != 1f || layer.scaleY != 1f) return
+        val opacity = layer.getAlphaProperty(DragLayer.ALPHA_INDEX_HOME_RETURN)
+        fun applyProgress(progress: Float) {
+            opacity.setValue(progress)
+            val zoom = 1f - 0.035f * (1f - progress)
+            layer.scaleX = zoom
+            layer.scaleY = zoom
+        }
 
-        // On a fast switch from an app, Shell may start its fade several frames
-        // after Home draws, even if the first transparent buffer was presented.
-        val reveal = object : Runnable {
-            override fun run() {
-                if (pendingHomeReveal !== this) return
-                pendingHomeReveal = null
-                content.removeCallbacks(this)
-                content.alpha = 1f
-            }
+        // Let Shell fade the outgoing card first. Only the foreground moves so
+        // that the live wallpaper stays aligned with its cached frame.
+        val reveal = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 180L
+            interpolator = DecelerateInterpolator(1.5f)
+            addUpdateListener { applyProgress(it.animatedFraction) }
         }
-        pendingHomeReveal = reveal
-        content.alpha = 0f
-        // Keep the fallback for a cancelled draw. onPause also restores the root.
-        content.postDelayed(reveal, 200L)
-        content.doOnPreDraw {
-            if (pendingHomeReveal !== reveal) return@doOnPreDraw
-            content.removeCallbacks(reveal)
-            content.postDelayed(reveal, (100 * scale).toLong().coerceIn(32L, 100L))
+        val start = Runnable { if (homeReveal === reveal) reveal.start() }
+        reveal.doOnEnd {
+            layer.removeCallbacks(start)
+            applyProgress(1f)
+            homeReveal = null
         }
-        content.invalidate()
+        homeReveal = reveal
+        applyProgress(0f)
+        // Fall back if the first draw gets cancelled. Never leave Home transparent.
+        layer.postDelayed(start, 200L)
+        rootView.doOnPreDraw {
+            if (homeReveal !== reveal || reveal.isStarted) return@doOnPreDraw
+            layer.removeCallbacks(start)
+            layer.postDelayed(start, (100 * scale).toLong().coerceIn(16L, 200L))
+        }
+        rootView.invalidate()
     }
 
     override fun onPause() {
-        pendingHomeReveal?.run()
+        homeReveal?.end()
         wallpaperFrame?.clear()
         super.onPause()
     }
