@@ -198,27 +198,41 @@ public class AllAppsSwipeController extends AbstractStateChangeTouchController {
         return config;
     }
 
+    static void applySheetConfig(StateAnimationConfig config, boolean phone, boolean opening) {
+        config.setInterpolator(ANIM_ALL_APPS_FADE, opening ? INSTANT : FINAL_FRAME);
+        if (!config.isUserControlled()) {
+            config.setInterpolator(ANIM_VERTICAL_PROGRESS, EMPHASIZED);
+        }
+        // On phones the sheet can slide off before the reversed scrim starts fading.
+        // Track the sheet in both directions, including a gesture that reverses partway.
+        Interpolator depth;
+        Interpolator scrim;
+        if (phone) {
+            depth = scrim = config.getInterpolator(ANIM_VERTICAL_PROGRESS, LINEAR);
+        } else {
+            depth = opening ? ALL_APPS_SHEET_DEPTH : Interpolators.reverse(ALL_APPS_SHEET_DEPTH);
+            scrim = opening ? ALL_APPS_SCRIM_RESPONDER
+                    : Interpolators.reverse(ALL_APPS_SCRIM_RESPONDER);
+        }
+        config.setInterpolator(ANIM_SCRIM_FADE, scrim);
+        config.setInterpolator(ANIM_WORKSPACE_SCALE, depth);
+        config.setInterpolator(ANIM_HOTSEAT_SCALE, depth);
+        config.setInterpolator(ANIM_DEPTH, depth);
+        if (!Flags.allAppsBlur() && phone) {
+            Interpolator fade = opening ? FINAL_FRAME : INSTANT;
+            config.setInterpolator(ANIM_WORKSPACE_FADE, fade);
+            config.setInterpolator(ANIM_HOTSEAT_FADE, fade);
+            config.animFlags |= StateAnimationConfig.SKIP_DEPTH_CONTROLLER;
+        }
+    }
+
     /**
      * Applies Animation config values for transition from all apps to home.
      */
     public static void applyAllAppsToNormalConfig(Launcher launcher, StateAnimationConfig config) {
         if (launcher.getDeviceProfile().shouldShowAllAppsOnSheet()) {
-            config.setInterpolator(ANIM_SCRIM_FADE,
-                    Interpolators.reverse(ALL_APPS_SCRIM_RESPONDER));
-            config.setInterpolator(ANIM_ALL_APPS_FADE, FINAL_FRAME);
-            if (!config.isUserControlled()) {
-                config.setInterpolator(ANIM_VERTICAL_PROGRESS, EMPHASIZED);
-            }
-            config.setInterpolator(ANIM_WORKSPACE_SCALE,
-                Interpolators.reverse(ALL_APPS_SHEET_DEPTH));
-            config.setInterpolator(ANIM_HOTSEAT_SCALE, Interpolators.reverse(ALL_APPS_SHEET_DEPTH));
-            config.setInterpolator(ANIM_DEPTH, Interpolators.reverse(ALL_APPS_SHEET_DEPTH));
-            if (!Flags.allAppsBlur() && launcher.getDeviceProfile().getDeviceProperties().isPhone()) {
-                // On phones without blur, reveal the workspace and hotseat when leaving All Apps.
-                config.setInterpolator(ANIM_WORKSPACE_FADE, INSTANT);
-                config.setInterpolator(ANIM_HOTSEAT_FADE, INSTANT);
-                config.animFlags |= StateAnimationConfig.SKIP_DEPTH_CONTROLLER;
-            }
+            applySheetConfig(config, launcher.getDeviceProfile().getDeviceProperties().isPhone(),
+                    /* opening= */ false);
         } else {
             if (config.isUserControlled()) {
                 config.setInterpolator(ANIM_DEPTH, Interpolators.reverse(BLUR_MANUAL));
@@ -253,20 +267,8 @@ public class AllAppsSwipeController extends AbstractStateChangeTouchController {
     public static void applyNormalToAllAppsAnimConfig(
             Launcher launcher, StateAnimationConfig config) {
         if (launcher.getDeviceProfile().shouldShowAllAppsOnSheet()) {
-            config.setInterpolator(ANIM_ALL_APPS_FADE, INSTANT);
-            config.setInterpolator(ANIM_SCRIM_FADE, ALL_APPS_SCRIM_RESPONDER);
-            if (!config.isUserControlled()) {
-                config.setInterpolator(ANIM_VERTICAL_PROGRESS, EMPHASIZED);
-            }
-            config.setInterpolator(ANIM_WORKSPACE_SCALE, ALL_APPS_SHEET_DEPTH);
-            config.setInterpolator(ANIM_HOTSEAT_SCALE, ALL_APPS_SHEET_DEPTH);
-            config.setInterpolator(ANIM_DEPTH, ALL_APPS_SHEET_DEPTH);
-            if (!Flags.allAppsBlur() && launcher.getDeviceProfile().getDeviceProperties().isPhone()) {
-                // On phones without blur, hide the workspace and hotseat when entering All Apps.
-                config.setInterpolator(ANIM_WORKSPACE_FADE, FINAL_FRAME);
-                config.setInterpolator(ANIM_HOTSEAT_FADE, FINAL_FRAME);
-                config.animFlags |= StateAnimationConfig.SKIP_DEPTH_CONTROLLER;
-            }
+            applySheetConfig(config, launcher.getDeviceProfile().getDeviceProperties().isPhone(),
+                    /* opening= */ true);
         } else {
             config.setInterpolator(ANIM_DEPTH,
                     config.isUserControlled() ? BLUR_MANUAL : BLUR_ATOMIC);

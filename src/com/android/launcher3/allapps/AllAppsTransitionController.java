@@ -392,12 +392,20 @@ public class AllAppsTransitionController
         Interpolator verticalProgressInterpolator = config.getInterpolator(ANIM_VERTICAL_PROGRESS,
                 config.isUserControlled() ? LINEAR : DECELERATE_1_7);
         Animator anim = createSpringAnimation(mProgress, targetProgress);
-        anim.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationCancel(Animator animation) {
-                setProgress(targetProgress);
-            }
-        });
+        // A cancelled drag can reverse or be replaced by a Home animation. Keep the
+        // visible sheet position for that handoff instead of snapping to the old target.
+        boolean phoneSheet = mShouldShowAllAppsOnSheet
+                && mLauncher.getDeviceProfile().getDeviceProperties().isPhone()
+                && ((toState == ALL_APPS && mLauncher.isInState(NORMAL))
+                        || (toState == NORMAL && mLauncher.isInState(ALL_APPS)));
+        if (!phoneSheet) {
+            anim.addListener(new AnimatorListenerAdapter() {
+                @Override
+                public void onAnimationCancel(Animator animation) {
+                    setProgress(targetProgress);
+                }
+            });
+        }
         anim.setInterpolator(verticalProgressInterpolator);
         builder.add(anim);
 
