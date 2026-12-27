@@ -1,0 +1,19 @@
+plugins {
+    id 'com.android.application' version '9.5.3'
+}
+android {
+    namespace = 'app.lawnchair.preview'
+    compileSdk = 36
+    defaultConfig {
+        minSdk = 28
+        targetSdk = 35
+    }
+    testOptions.unitTests.includeAndroidResources = true
+    testOptions.unitTests.all {
+        testLogging { exceptionFormat = 'full' }
+    }
+}
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.16'
+}

@@ -1,0 +1,66 @@
+package app.lawnchair
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.view.View
+import java.io.File
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class WeatherTest {
+    private fun Any.field(key: String) = javaClass.getDeclaredField(key).apply { isAccessible = true }
+
+    @Test fun render() {
+        val dir = File("render").apply { mkdirs() }
+        val wallpaper = checkNotNull(BitmapFactory.decodeFile("fixtures/mountains.jpg"))
+        val view = AeWeatherView(RuntimeEnvironment.getApplication())
+        fun set(key: String, value: Any) = view.field(key).set(view, value)
+        fun exact(n: Int) = View.MeasureSpec.makeMeasureSpec(n, View.MeasureSpec.EXACTLY)
+        view.measure(exact(900),exact(781))
+        view.layout(0,0,900,781)
+        set("clockText","16:28")
+        set("dateText","Понедельник, 28 декабря")
+        set("city","Новосибирск")
+        set("tempText","−14°")
+        set("detail","Снег  ·  По ощущениям −19°")
+        set("weather",73)
+        set("wind",4f)
+        set("animate",true)
+        set("hourly", listOf(-14,-15,-16,-16,-17).mapIndexed { i,t ->
+            AeHour(0,t,listOf(73,73,3,2,2)[i],i<3) to "${17+i}:00"
+        })
+        val glass = view.field("glass").get(view)!!
+        val update = glass.javaClass.getDeclaredMethod("update", Bitmap::class.java).apply { isAccessible = true }
+        fun render(name: String): Bitmap {
+            val result = wallpaper.copy(Bitmap.Config.ARGB_8888,true)
+            view.draw(Canvas(result))
+            File(dir,"$name.png").outputStream().use { result.compress(Bitmap.CompressFormat.PNG,100,it) }
+            return result
+        }
+        update.invoke(glass,AeGlassState.blur(wallpaper))
+        val current = render("glass")
+        set("shade",0)
+        val clear = render("zero")
+        set("shade",40)
+        AeGlassState.status = "Матовое стекло · Нет связи с Shizuku"
+        update.invoke(glass,null as Any?)
+        val matte = render("matte")
+        check(matte.getPixel(320,555) != current.getPixel(320,555))
+        val reference = checkNotNull(BitmapFactory.decodeFile("fixtures/reference.png"))
+        val report = File(dir,"metrics.txt")
+        for (x in listOf(120,320,480,600,740)) {
+            val y = 555
+            report.appendText("x=$x y=$y zero=%08x glass=%08x reference=%08x\n".format(
+                clear.getPixel(x,y),current.getPixel(x,y),reference.getPixel(x,y)))
+        }
+        check(clear.getPixel(320,555) != current.getPixel(320,555))
+    }
+}

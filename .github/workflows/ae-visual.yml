@@ -1,0 +1,35 @@
+name: AE weather visual check
+on:
+  push:
+    branches: [fix/ae16-drawer-flicker]
+    paths:
+      - '.github/workflows/ae-visual.yml'
+      - 'tools/ae-visual/**'
+      - 'lawnchair/src/app/lawnchair/Ae*.kt'
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: zulu
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Render production Canvas against the video fixture
+        run: |
+          mkdir -p tools/ae-visual/src/main/java
+          cp lawnchair/src/app/lawnchair/{AeForecast,AeWeatherView,AeWeatherSettings,AeGlassState}.kt tools/ae-visual/src/main/java/
+          ./gradlew -p tools/ae-visual testDebugUnitTest --max-workers=2
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: weather-comparison
+          path: |
+            tools/ae-visual/render/*
+            tools/ae-visual/build/test-results/testDebugUnitTest/*.xml
