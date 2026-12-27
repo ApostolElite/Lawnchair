@@ -3,12 +3,19 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      side_by_side:
+        description: Install Beta 1 alongside the previous AE preview
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   apk:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      ORG_GRADLE_PROJECT_aeSideBySide: ${{ inputs.side_by_side && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -30,7 +37,11 @@ jobs:
           cp "${files[0]}" Lawnchair-AE.apk
           tools="$ANDROID_HOME/build-tools/37.0.0"
           "$tools/apksigner" verify --print-certs Lawnchair-AE.apk
-          "$tools/aapt2" dump packagename Lawnchair-AE.apk | grep -Fx app.lawnchair.apostolelite.ae16
+          package=app.lawnchair.apostolelite.ae16
+          if [[ "$ORG_GRADLE_PROJECT_aeSideBySide" == true ]]; then
+            package+=.beta1
+          fi
+          "$tools/aapt2" dump packagename Lawnchair-AE.apk | grep -Fx "$package"
           sha256sum Lawnchair-AE.apk > Lawnchair-AE.apk.sha256
       - uses: actions/upload-artifact@v6
         with:

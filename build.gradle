@@ -19,6 +19,8 @@ plugins {
     alias(libs.plugins.diffplug.spotless)
 }
 
+def aeSideBySide = providers.gradleProperty("aeSideBySide").orNull == "true"
+
 allprojects {
     plugins.withType(AndroidBasePlugin).configureEach {
         android {
@@ -236,7 +238,7 @@ android {
         }
 
         release {
-            resValue("string", "derived_app_name", "Lawnchair AE")
+            resValue("string", "derived_app_name", aeSideBySide ? "Lawnchair AE Beta 1" : "Lawnchair AE")
             minifyEnabled true
             shrinkResources true
             pseudoLocalesEnabled false
@@ -267,7 +269,7 @@ android {
         }
 
         github {
-            applicationId 'app.lawnchair.apostolelite.ae16'
+            applicationId(aeSideBySide ? 'app.lawnchair.apostolelite.ae16.beta1' : 'app.lawnchair.apostolelite.ae16')
             dimension "channel"
         }
 
