@@ -143,6 +143,20 @@ public class LauncherAppWidgetHostView extends BaseLauncherAppWidgetHostView
     @Override
     public void setAppWidget(int appWidgetId, AppWidgetProviderInfo info) {
         super.setAppWidget(appWidgetId, info);
+        if (appWidgetId > 0 && info != null && info.provider != null
+                && !(this instanceof PendingAppWidgetHostView)) {
+            String name = info.provider.getClassName();
+            mAeWeather = (name.equals("app.lawnchair.AeWeatherProvider")
+                    && info.provider.getPackageName().equals(getContext().getPackageName()))
+                    || (name.equals("com.motorola.commandcenter.voyager.SquareProvider")
+                    && info.provider.getPackageName().equals("com.motorola.timeweatherwidget")
+                    && getContext().getSharedPreferences("ae_weather", 0).getBoolean("moto", false));
+            if (mAeWeather) {
+                removeAllViews();
+                addView(new app.lawnchair.AeWeatherView(getContext()), -1, -1);
+                return;
+            }
+        }
         if (!mTrackingWidgetUpdate && appWidgetId != -1) {
             mTrackingWidgetUpdate = true;
             Log.i(TAG, "App widget created with id: " + appWidgetId);
@@ -152,8 +166,11 @@ public class LauncherAppWidgetHostView extends BaseLauncherAppWidgetHostView
         }
     }
 
+    private boolean mAeWeather;
+
     @Override
     public void updateAppWidget(RemoteViews remoteViews) {
+        if (mAeWeather) return;
         if (mTrackingWidgetUpdate && remoteViews != null) {
             Log.i(TAG, "App widget with id: " + getAppWidgetId() + " loaded");
             if (ATLEAST_Q) {

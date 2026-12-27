@@ -104,6 +104,7 @@ import kotlinx.coroutines.launch
 
 class LawnchairLauncher : QuickstepLauncher() {
     private var homeReveal: ValueAnimator? = null
+    private var showAeWeather = false
     private var wallpaperFrame: HomeWallpaperFrame? = null
     private val defaultOverlay by unsafeLazy { OverlayCallbackImpl(this) }
     private val prefs by unsafeLazy { PreferenceManager.getInstance(this) }
@@ -168,6 +169,7 @@ class LawnchairLauncher : QuickstepLauncher() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         layoutInflater.factory2 = LawnchairLayoutFactory(this)
+        showAeWeather = getSharedPreferences(WEATHER_PREFS, 0).getBoolean("moto", false)
         super.onCreate(savedInstanceState)
 
         if (Build.VERSION.SDK_INT >= 35 && Build.MANUFACTURER.equals("motorola", ignoreCase = true)) {
@@ -551,6 +553,10 @@ class LawnchairLauncher : QuickstepLauncher() {
 
     override fun onResume() {
         super.onResume()
+        if (showAeWeather != getSharedPreferences(WEATHER_PREFS, 0).getBoolean("moto", false)) {
+            recreate()
+            return
+        }
         wallpaperFrame?.onResume()
         restartIfPending()
         refreshPredictionContainersFromModel()

@@ -61,6 +61,16 @@
         tools:node="remove" />
 
     <application>
+        <activity android:name="app.lawnchair.AeWeatherSettings"
+            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:label="Погода AE" android:exported="true" />
+        <receiver android:name="app.lawnchair.AeWeatherProvider"
+            android:label="Часы и погода AE" android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/ae_weather" />
+        </receiver>
         <meta-data
             android:name="preloaded_fonts"
             android:resource="@array/preloaded_fonts" />
