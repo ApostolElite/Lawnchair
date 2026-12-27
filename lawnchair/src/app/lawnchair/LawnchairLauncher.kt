@@ -315,11 +315,13 @@ class LawnchairLauncher : QuickstepLauncher() {
             layer.scaleY = zoom
         }
 
-        // Let Shell fade the outgoing card first. Only the foreground moves so
-        // that the live wallpaper stays aligned with its cached frame.
+        // Motorola's CLOSE (Back / outside tap) keeps the card opaque longer
+        // than OPEN (Home). Start in the tail of the 300 ms Shell transition.
+        // The window and the in-app animator have independent duration scales.
+        val revealDelay = (180 * scale).toLong().coerceIn(16L, 300L)
         val reveal = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 180L
-            interpolator = DecelerateInterpolator(1.5f)
+            duration = 160L
+            interpolator = DecelerateInterpolator()
             addUpdateListener { applyProgress(it.animatedFraction) }
         }
         val start = Runnable { if (homeReveal === reveal) reveal.start() }
@@ -331,11 +333,11 @@ class LawnchairLauncher : QuickstepLauncher() {
         homeReveal = reveal
         applyProgress(0f)
         // Fall back if the first draw gets cancelled. Never leave Home transparent.
-        layer.postDelayed(start, 200L)
+        layer.postDelayed(start, revealDelay + 100L)
         rootView.doOnPreDraw {
             if (homeReveal !== reveal || reveal.isStarted) return@doOnPreDraw
             layer.removeCallbacks(start)
-            layer.postDelayed(start, (100 * scale).toLong().coerceIn(16L, 200L))
+            layer.postDelayed(start, revealDelay)
         }
         rootView.invalidate()
     }
