@@ -260,7 +260,7 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
         brush.color = color
         brush.textAlign = align
         brush.typeface = if (thin) clockFace else normal
-        brush.textScaleX = if (thin) 1.07f else if (size == 28f) 1.02f else .98f
+        brush.textScaleX = if (thin) .96f else if (size == 28f) 1.02f else .98f
         brush.textSize = size
         val w = brush.measureText(s)
         if (w > max) brush.textSize = size * max / w
@@ -493,7 +493,7 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
         canvas.translate(2*tilt,pitch)
         glass.draw(canvas,dx+2*tilt*scale,dy+pitch*scale,scale)
         if (weather >= 0) icon(canvas,155f,512f,1.1f,weather,day,true)
-        text(canvas,tempText,240f,558f,88f,165f,Paint.Align.LEFT,true,Color.WHITE)
+        text(canvas,tempText,242f,558f,88f,170f,Paint.Align.LEFT,true,Color.WHITE)
         text(canvas,city,790f,512f,38f,375f,Paint.Align.RIGHT,color=Color.WHITE)
         text(canvas,detail,790f,560f,28f,375f,Paint.Align.RIGHT,color=0xffe5efff.toInt())
         brush.color = 0x36d5e8ff
