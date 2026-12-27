@@ -29,6 +29,7 @@ import androidx.core.content.getSystemService
 import app.lawnchair.data.iconoverride.IconOverrideRepository
 import app.lawnchair.icons.iconpack.IconPack
 import app.lawnchair.icons.iconpack.IconPackProvider
+import app.lawnchair.icons.picker.FileIcon
 import app.lawnchair.icons.picker.IconEntry
 import app.lawnchair.icons.picker.IconType
 import app.lawnchair.preferences.PreferenceManager
@@ -150,6 +151,9 @@ class LawnchairIconProvider @Inject constructor(
             iconEntry = resolveIconEntry(componentName, user)
         }
 
+        if (iconEntry?.packPackageName == FileIcon.PACK) {
+            return FileIcon.drawable(context.resources, iconEntry.name) ?: super.getIcon(info, appInfo, iconDpi)
+        }
         var iconPackEntry = iconEntry
         if (iconEntry?.type == IconType.Calendar) {
             iconPackEntry = iconEntry.resolveDynamicCalendar(getDay())

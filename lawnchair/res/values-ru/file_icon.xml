@@ -1,0 +1,5 @@
+<resources>
+    <string name="file_icon_select">Выбрать из файлов</string>
+    <string name="file_icon_error">Не удалось открыть изображение. Выберите другой файл.</string>
+    <string name="file_icon_apply">Применить</string>
+</resources>

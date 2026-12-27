@@ -3,6 +3,7 @@ package app.lawnchair.data.iconoverride
 import android.content.Context
 import android.os.UserHandle
 import app.lawnchair.data.AppDatabase
+import app.lawnchair.icons.picker.FileIcon
 import app.lawnchair.icons.picker.IconPickerItem
 import com.android.launcher3.LauncherAppState
 import com.android.launcher3.dagger.ApplicationContext
@@ -80,7 +81,13 @@ class IconOverrideRepository @Inject constructor(
             }
             .sortedBy { it.key.componentName.className }
             .joinToString(";") { (key, item) ->
-                "${key.componentName.className}:${item.packPackageName}/${item.drawableName}/${item.type}"
+                // Keep image bytes out of the icon cache's state string.
+                val name = if (item.packPackageName == FileIcon.PACK) {
+                    item.drawableName.hashCode().toString()
+                } else {
+                    item.drawableName
+                }
+                "${key.componentName.className}:${item.packPackageName}/$name/${item.type}"
             }
     }
 

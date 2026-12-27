@@ -1,18 +1,37 @@
 package app.lawnchair.ui.preferences.destinations
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.LauncherApps
+import android.graphics.Bitmap
+import android.os.Build
 import android.util.Log
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.RequiresApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lawnchair.data.iconoverride.IconOverrideRepository
+import app.lawnchair.icons.picker.FileIcon
 import app.lawnchair.icons.picker.IconPickerItem
 import app.lawnchair.ui.preferences.LocalNavController
 import app.lawnchair.ui.preferences.LocalPreferenceInteractor
@@ -48,7 +67,7 @@ fun SelectIconPreference(componentKey: ComponentKey) {
     val model = launcherAppState.model
 
     val repo = IconOverrideRepository.INSTANCE.get(context)
-    OnResult<IconPickerItem> { item ->
+    fun applyIcon(item: IconPickerItem) {
         scope.launch {
             repo.setOverride(componentKey, item)
             // Refresh package icons while the model is still loaded; forceReload alone can
@@ -64,6 +83,7 @@ fun SelectIconPreference(componentKey: ComponentKey) {
         }
     }
 
+    OnResult<IconPickerItem>(::applyIcon)
     val overrideItem by repo.observeTarget(componentKey).collectAsStateWithLifecycle(initialValue = null)
     val hasOverride = overrideItem != null
 
@@ -90,9 +110,14 @@ fun SelectIconPreference(componentKey: ComponentKey) {
                 )
             }
         }
+        if (Build.VERSION.SDK_INT >= 28) {
+            preferenceGroupItems(1, isFirstChild = !hasOverride) {
+                FileIconPreference(label, ::applyIcon)
+            }
+        }
         preferenceGroupItems(
             items = iconPacks,
-            isFirstChild = !hasOverride,
+            isFirstChild = !hasOverride && Build.VERSION.SDK_INT < 28,
             heading = { stringResource(id = R.string.pick_icon_from_label) },
         ) { _, iconPack ->
             AppItem(
@@ -108,6 +133,59 @@ fun SelectIconPreference(componentKey: ComponentKey) {
                 },
             )
         }
+    }
+}
+
+@RequiresApi(28)
+@Composable
+private fun FileIconPreference(label: String, onApply: (IconPickerItem) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var preview by remember { mutableStateOf<Pair<Bitmap, IconPickerItem>?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    fun showError() = Toast.makeText(context, R.string.file_icon_error, Toast.LENGTH_SHORT).show()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (it.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        val uri = it.data?.data ?: return@rememberLauncherForActivityResult
+        scope.launch {
+            loading = true
+            preview = withContext(Dispatchers.IO) { FileIcon.read(context.contentResolver, uri) }
+            loading = false
+            if (preview == null) showError()
+        }
+    }
+    ClickablePreference(
+        label = stringResource(R.string.file_icon_select),
+        subtitle = stringResource(R.string.file_icon_formats),
+        onClick = {
+            if (!loading) {
+                try {
+                    picker.launch(
+                        Intent(Intent.ACTION_OPEN_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType("image/*"),
+                    )
+                } catch (_: ActivityNotFoundException) {
+                    showError()
+                }
+            }
+        },
+    )
+    preview?.let { (bitmap, item) ->
+        AlertDialog(
+            onDismissRequest = { preview = null },
+            title = { Text(label) },
+            text = { Image(bitmap.asImageBitmap(), label, Modifier.fillMaxWidth().height(104.dp)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    preview = null
+                    onApply(item)
+                }) { Text(stringResource(R.string.file_icon_apply)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { preview = null }) { Text(stringResource(android.R.string.cancel)) }
+            },
+        )
     }
 }
 
