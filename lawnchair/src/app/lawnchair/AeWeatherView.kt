@@ -62,7 +62,12 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
             if (isWet()) {
                 val speed = breeze()
                 for (p in drops) {
-                    val depth = if (!snow(weather)) .75f+p[2] else if (p[2] < .566f) 1f else if (p[2] < .921f) 2f else 3f
+                    val depth = when {
+                        !snow(weather) -> .75f + p[2]
+                        p[2] < .566f -> 1f
+                        p[2] < .921f -> 2f
+                        else -> 3f
+                    }
                     p[0] = (p[0] + (speed + 12 * sin(elapsed * 2 + p[2] * 25)) * dt * depth + 960) % 960
                     p[1] = (p[1] + fall() * dt * depth) % 860
                 }
@@ -258,12 +263,14 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
                      align: Paint.Align = Paint.Align.CENTER, thin: Boolean = false, color: Int = 0xfff6f9ff.toInt()) {
         brush.color = color
         brush.textAlign = align
-        brush.typeface = if (thin) light else normal
+        brush.typeface = if (thin) clockFace else normal
+        brush.textScaleX = if (thin) 1.03f else .98f
         brush.textSize = size
         val w = brush.measureText(s)
         if (w > max) brush.textSize = size * max / w
         brush.setShadowLayer(6f, 0f, 2f, 0x88001331.toInt())
         c.drawText(s,x,y,brush)
+        brush.textScaleX = 1f
         brush.clearShadowLayer()
     }
 
@@ -308,7 +315,9 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
             }
             // Same tint, shadow and edge stops as Snow-Wind. No second white wash.
             brush.color = if (shade == 40) 0x6510213f else Color.argb(shade*255/100,16,33,63)
-            brush.setShadowLayer(22f,0f,9f,0x55041127)
+            // Canvas uses the supplied shadow alpha even on translucent fills.
+            // Premultiply by the tint opacity to match the video renderer.
+            if (shade > 0) brush.setShadowLayer(22f,0f,9f,Color.argb(brush.alpha/3,4,17,39))
             c.drawPath(clip,brush)
             brush.clearShadowLayer()
             brush.color = Color.WHITE
@@ -324,8 +333,12 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
     private val clockInks = Array(21) { i ->
         LinearGradient(390f+13*(i-10),65f,435f,310f,Color.WHITE,0xede1edff.toInt(),Shader.TileMode.CLAMP)
     }
-    private val clockFace = if (Build.VERSION.SDK_INT >= 28) Typeface.create(normal,330,false) else light
-    private val glyphBounds = Rect()
+    private val clockFace = if (Build.VERSION.SDK_INT >= 28) Typeface.create(normal,355,false) else light
+    private val dial = Path()
+    private var dialText = ""
+    private val numeral = Path()
+    private val bounds = RectF()
+    private val placement = Matrix()
     private fun advance(digit: Char) = when (digit) {
         '1' -> 100.25f
         '4' -> 151.36f
@@ -334,42 +347,81 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
         else -> 144.9f
     }
 
-    private fun drawClock(c: Canvas) {
-        brush.isSubpixelText = true
-        brush.textAlign = Paint.Align.LEFT
+    // Cache the outlines once per minute so the two depth passes share the same dial.
+    private fun layoutDial() {
+        dialText = clockText
+        dial.rewind()
         brush.typeface = clockFace
+        brush.textAlign = Paint.Align.LEFT
         brush.textSize = 294f
         var span = 0f
         for (digit in clockText) span += advance(digit)
-        c.save()
-        val zoom = clockSize / 100f
-        c.translate(5*tilt,3*pitch)
-        c.scale(zoom,zoom,450f,182f)
         var x = 445f - span/2
         for (i in clockText.indices) {
             val digit = clockText[i]
             val step = advance(digit)
-            brush.getTextBounds(clockText,i,i+1,glyphBounds)
-            val target = when (digit) {
-                ':' -> 28f
-                '1' -> 69f
-                '4' -> 149f
-                '0','7' -> 131f
-                else -> 125f
+            when (digit) {
+                ':' -> {
+                    dial.addCircle(x+32f,151f,13.8f,Path.Direction.CW)
+                    dial.addCircle(x+32f,276f,13.8f,Path.Direction.CW)
+                }
+                '1' -> {
+                    dial.moveTo(x+12,113f)
+                    dial.cubicTo(x+36,105f,x+56,90f,x+74,76f)
+                    dial.lineTo(x+80,76f)
+                    dial.lineTo(x+80,287f)
+                    dial.lineTo(x+61,287f)
+                    dial.lineTo(x+61,103f)
+                    dial.quadTo(x+40,120f,x+12,130f)
+                    dial.close()
+                }
+                '2' -> {
+                    dial.moveTo(x+22,97f)
+                    dial.cubicTo(x+55,65f,x+131,67f,x+131,130f)
+                    dial.cubicTo(x+131,196f,x+39,208f,x+33,270f)
+                    dial.lineTo(x+136,270f)
+                    dial.lineTo(x+136,287f)
+                    dial.lineTo(x+14,287f)
+                    dial.cubicTo(x+12,203f,x+112,192f,x+112,131f)
+                    dial.cubicTo(x+112,84f,x+53,84f,x+22,118f)
+                    dial.close()
+                }
+                else -> {
+                    numeral.rewind()
+                    brush.getTextPath(clockText,i,i+1,0f,0f,numeral)
+                    numeral.computeBounds(bounds,true)
+                    val target = when (digit) {
+                        '4' -> 149f
+                        '0','7' -> 131f
+                        else -> 126f
+                    }
+                    val left = x + (step-target)/2 + 5
+                    val baseline = if (digit == '4' || digit == '7') 287f else 290f
+                    placement.setRectToRect(bounds,RectF(left,78f,left+target,baseline),Matrix.ScaleToFit.FILL)
+                    dial.addPath(numeral,placement)
+                }
             }
-            brush.textScaleX = target / glyphBounds.width().coerceAtLeast(1)
-            val origin = x + (step-target)/2 + 5 - glyphBounds.left*brush.textScaleX
-            brush.setShadowLayer(17f,4*tilt,6+4*pitch,0x60020c25)
-            brush.color = 0x8ab1c7e6.toInt()
-            c.drawText(clockText,i,i+1,origin+2*tilt,289+2*pitch,brush)
-            brush.clearShadowLayer()
-            brush.color = Color.WHITE
-            brush.shader = clockInks[(10+10*tilt).roundToInt().coerceIn(0,20)]
-            c.drawText(clockText,i,i+1,origin,287f,brush)
-            brush.shader = null
-            brush.textScaleX = 1f
             x += step
         }
+    }
+
+    private fun drawClock(c: Canvas) {
+        if (dialText != clockText) layoutDial()
+        c.save()
+        val zoom = clockSize / 100f
+        c.translate(5*tilt,3*pitch)
+        c.scale(zoom,zoom,450f,182f)
+        c.save()
+        c.translate(2*tilt,2+2*pitch)
+        brush.setShadowLayer(17f,4*tilt,6+4*pitch,0x34020c25)
+        brush.color = 0x8ab1c7e6.toInt()
+        c.drawPath(dial,brush)
+        brush.clearShadowLayer()
+        c.restore()
+        brush.color = Color.WHITE
+        brush.shader = clockInks[(10+10*tilt).roundToInt().coerceIn(0,20)]
+        c.drawPath(dial,brush)
+        brush.shader = null
         c.restore()
     }
 
@@ -415,7 +467,7 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
         val scale = min(width / 900f, height / 768f)
         if (scale <= 0f) return
         val dx = (width - scale * 900) / 2
-        val dy = (height - scale * 898) / 2
+        val dy = (height - scale * 899) / 2
         canvas.save()
         canvas.translate(dx,dy)
         canvas.scale(scale,scale)
@@ -426,7 +478,7 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
         canvas.translate(2*tilt,pitch)
         glass.draw(canvas,dx+2*tilt*scale,dy+pitch*scale,scale)
         if (weather >= 0) icon(canvas,155f,512f,1.1f,weather,day,true)
-        text(canvas,tempText,240f,558f,86f,165f,Paint.Align.LEFT,true,Color.WHITE)
+        text(canvas,tempText,240f,558f,88f,165f,Paint.Align.LEFT,true,Color.WHITE)
         text(canvas,city,790f,512f,38f,375f,Paint.Align.RIGHT,color=Color.WHITE)
         text(canvas,detail,790f,560f,28f,375f,Paint.Align.RIGHT,color=0xffe5efff.toInt())
         brush.color = 0x36d5e8ff
@@ -536,10 +588,12 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
                 }
             }
             brush.color = Color.WHITE
-            brush.shader = cloud
+            brush.color = 0xffc7dcf8.toInt()
             brush.setShadowLayer(7f,0f,5f,0x66081932)
             c.drawPath(cloudPath,brush)
             brush.clearShadowLayer()
+            brush.shader = cloud
+            c.drawPath(cloudPath,brush)
             brush.shader = null
             if (code >= 95) {
                 brush.color = if (moving && t % 4 < .25f) Color.WHITE else 0xffffca59.toInt()

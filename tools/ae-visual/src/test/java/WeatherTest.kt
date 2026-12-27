@@ -62,5 +62,31 @@ class WeatherTest {
                 clear.getPixel(x,y),current.getPixel(x,y),reference.getPixel(x,y)))
         }
         check(clear.getPixel(320,555) != current.getPixel(320,555))
+        var error = 0L
+        var samples = 0
+        for (y in listOf(396, 420, 523, 555, 610, 735)) {
+            for (x in 110..785) {
+                if (y == 420 && x !in 245..500) continue
+                if (y == 523 && x < 245) continue
+                val a = current.getPixel(x,y)
+                val b = reference.getPixel(x,y)
+                for (offset in listOf(0,8,16)) {
+                    error += kotlin.math.abs(((a shr offset) and 255) - ((b shr offset) and 255))
+                    samples++
+                }
+            }
+        }
+        val mean = error.toDouble()/samples
+        report.appendText("Mean RGB error on background strips = $mean over $samples channels\n")
+        update.invoke(glass,AeGlassState.blur(wallpaper))
+        for ((i,code) in listOf(0,2,3,45,51,63,82,73,75,95,99,67).withIndex()) {
+            set("clockText","%02d:%02d".format(i*2, i*5))
+            set("day",i%2==0)
+            set("weather",code)
+            set("elapsed",i*.55f)
+            set("tilt",if (i%2==0) -.8f else .8f)
+            render("scene-$code")
+        }
+        check(mean < 3.0) { "Background differs from video by $mean levels per channel" }
     }
 }
