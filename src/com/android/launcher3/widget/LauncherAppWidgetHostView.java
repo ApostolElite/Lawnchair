@@ -194,6 +194,11 @@ public class LauncherAppWidgetHostView extends BaseLauncherAppWidgetHostView
     @Override
     public void onViewAdded(View child) {
         super.onViewAdded(child);
+        // A provider layout can finish inflating asynchronously after setAppWidget.
+        if (mAeWeather && !(child instanceof app.lawnchair.AeWeatherView)) {
+            child.setVisibility(GONE);
+            return;
+        }
         mReapplyOnResumeUpdates |= isDeferringUpdates();
     }
 

@@ -47,8 +47,8 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
     private var hourly = emptyList<Pair<AeHour,String>>()
     private var lastTick = 0L
     private var elapsed = 0f
-    private val drops = List(155) {
-        floatArrayOf(RandomHolder.nextFloat() * 900, RandomHolder.nextFloat() * 900, RandomHolder.nextFloat())
+    private val drops = List(360) {
+        floatArrayOf(RandomHolder.nextFloat() * 960, RandomHolder.nextFloat() * 860, RandomHolder.nextFloat())
     }
     private val frame = object : Runnable {
         override fun run() {
@@ -60,9 +60,9 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
             if (isWet()) {
                 val speed = breeze()
                 for (p in drops) {
-                    val depth = .55f + p[2]
-                    p[0] = (p[0] + (speed + 12 * sin(elapsed * 2 + p[2] * 25)) * dt * depth + 900) % 900
-                    p[1] = (p[1] + fall() * dt * depth) % 900
+                    val depth = .75f + p[2] * p[2] * 1.65f
+                    p[0] = (p[0] + (speed + 12 * sin(elapsed * 2 + p[2] * 25)) * dt * depth + 960) % 960
+                    p[1] = (p[1] + fall() * dt * depth) % 860
                 }
             }
             invalidate()
@@ -82,6 +82,10 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
                     AeWeatherData.refresh(context)
                 }
                 configure()
+                val launcher = rootView.context as? LawnchairLauncher
+                    ?: generateSequence(context) { (it as? ContextWrapper)?.baseContext }
+                        .filterIsInstance<LawnchairLauncher>().firstOrNull()
+                glass.update(launcher?.weatherFrame())
             } else stop()
             postDelayed(this, 1000)
         }
@@ -221,7 +225,7 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
             96,99 -> "Град"
             else -> if (prefs.contains("failed")) "Нет связи · нажми для настроек" else "Загрузка прогноза…"
         }
-        detail = if (demo >= 0 || f == null) condition else condition + "  ·  Ощущается " + temp(f.feels)
+        detail = if (demo >= 0 || f == null) condition else condition + "  ·  По ощущениям " + temp(f.feels)
         val format = SimpleDateFormat("HH:mm",ru).apply { timeZone = zone }
         hourly = f?.hours.orEmpty().filter { it.epoch > now }.take(5).map { it to format.format(Date(it.epoch)) }
         val summary = hourly.joinToString(", ") { (hour, time) -> "$time ${temp(hour.temp)}" }
@@ -254,65 +258,192 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
         brush.clearShadowLayer()
     }
 
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val scale = min(width / 900f, height / 850f)
-        if (scale <= 0f) return
-        canvas.save()
-        canvas.translate((width - scale * 900) / 2, (height - scale * 850) / 2)
-        canvas.scale(scale,scale)
-        if (animate && particles && isWet()) {
-            val count = when (weather) {
-                51,61,71,80 -> strength / 2
-                65,75,82,86,99 -> strength * 3 / 2
-                else -> strength
-            }
-            val slope = breeze() / fall()
-            for (i in 0 until count.coerceAtMost(drops.size)) {
-                val p = drops[i]
-                if (p[1] > 420) continue
-                brush.color = Color.argb((65 + p[2]*95).toInt(), 231,244,255)
-                if (snow(weather) || weather == 99 || weather == 96) {
-                    canvas.drawCircle(p[0],p[1],1.3f+p[2]*2.6f,brush)
-                } else {
-                    brush.strokeWidth = 1.6f
-                    canvas.drawLine(p[0],p[1],p[0]+slope*20,p[1]+20,brush)
+    private val glass = WeatherGlass()
+    private inner class WeatherGlass {
+        private val location = IntArray(2)
+        private val destination = RectF()
+        private val clip = Path().apply { addRoundRect(53f,435f,847f,815f,62f,62f,Path.Direction.CW) }
+        private val rim = LinearGradient(60f,435f,840f,815f,
+            intArrayOf(0x70eff8ff,0x27d7e4ff,0x55e0eaff),floatArrayOf(0f,.55f,1f),Shader.TileMode.CLAMP)
+        private val sheen = LinearGradient(0f,435f,0f,815f,0x16ffffff,0x03001133,Shader.TileMode.CLAMP)
+        private var sourceId = 0
+        private var blurred: Bitmap? = null
+
+        fun update(source: Bitmap?) {
+            val id = source?.generationId ?: 0
+            if (sourceId == id) return
+            sourceId = id
+            // Successive filtered reductions average adjacent samples. Keep only the tiny final mip.
+            blurred = source?.let {
+                var small: Bitmap = it
+                while (small.width > 40) {
+                    small = Bitmap.createScaledBitmap(small, small.width / 2, max(1,small.height / 2), true)
                 }
+                small
+            }
+            invalidate()
+        }
+
+        fun draw(c: Canvas, dx: Float, dy: Float, scale: Float) {
+            c.save()
+            c.clipPath(clip)
+            blurred?.let {
+                getLocationOnScreen(location)
+                val left = (-location[0] - dx) / scale
+                val top = (-location[1] - dy) / scale
+                destination.set(left,top,left+rootView.width/scale,top+rootView.height/scale)
+                brush.isFilterBitmap = true
+                brush.alpha = 210
+                c.drawBitmap(it,null,destination,brush)
+            }
+            brush.color = Color.argb(shade*255/100,16,33,63)
+            c.drawPath(clip,brush)
+            brush.color = Color.WHITE
+            brush.shader = sheen
+            c.drawPath(clip,brush)
+            c.restore()
+            brush.shader = rim
+            brush.style = Paint.Style.STROKE
+            brush.strokeWidth = 1.6f
+            c.drawPath(clip,brush)
+            brush.style = Paint.Style.FILL
+            brush.shader = null
+        }
+    }
+
+    private val clockInk = LinearGradient(390f,65f,435f,310f,Color.WHITE,0xede1edff.toInt(),Shader.TileMode.CLAMP)
+    private val clockFace = if (Build.VERSION.SDK_INT >= 28) Typeface.create(normal,350,false) else light
+
+    private fun drawClock(c: Canvas) {
+        brush.isSubpixelText = true
+        brush.textAlign = Paint.Align.CENTER
+        brush.typeface = clockFace
+        brush.textSize = clockSize * 2.94f
+        brush.letterSpacing = -.042f
+        val x = 450 + 5 * tilt
+        brush.setShadowLayer(17f,4*tilt,7f,0x77020c25)
+        brush.color = 0x8ab1c7e6.toInt()
+        c.drawText(clockText,x+2*tilt,289f,brush)
+        brush.clearShadowLayer()
+        brush.color = Color.WHITE
+        brush.shader = clockInk
+        c.drawText(clockText,x,287f,brush)
+        brush.shader = null
+        brush.letterSpacing = 0f
+    }
+
+    private fun precipitation(c: Canvas) {
+        val count = when (weather) {
+            71 -> strength * 3
+            73,77,85 -> strength * 4
+            75,86 -> strength * 6
+            51,61,80 -> strength / 2
+            65,82,99 -> strength * 2
+            else -> strength
+        }
+        val slope = breeze() / fall()
+        for (i in 0 until count.coerceAtMost(drops.size)) {
+            val p = drops[i]
+            val x = p[0]-30
+            val y = p[1]-20
+            val z = p[2]
+            if (x in 55f..845f && y in 437f..814f) continue
+            val fade = if (x in 135f..765f && y in 65f..380f) .44f else 1f
+            brush.color = Color.argb(((75+115*z)*fade).toInt(),244,251,255)
+            if (snow(weather) || weather == 99 || weather == 96) {
+                val r = .65f + z.pow(4)*2.65f
+                if (z > .65f) {
+                    val alpha = brush.alpha
+                    brush.alpha = alpha / 6
+                    c.drawCircle(x,y,r*1.7f,brush)
+                    brush.alpha = alpha
+                }
+                brush.strokeWidth = r*1.65f
+                c.drawLine(x,y,x+slope*r,y+r*.7f,brush)
+            } else {
+                brush.strokeWidth = 1.6f
+                c.drawLine(x,y,x+slope*20,y+20,brush)
             }
         }
-        text(canvas,clockText,450+tilt*7,284f,clockSize*2.88f,838f,thin=true)
-        text(canvas,dateText,450+tilt*2,367f,45f,810f)
-        brush.color = Color.argb(shade*255/100, 8,25,48)
-        canvas.drawRoundRect(22f,422f,878f,833f,65f,65f,brush)
-        brush.style = Paint.Style.STROKE
-        brush.strokeWidth = 1.6f
-        brush.color = 0x55ffffff
-        canvas.drawRoundRect(22f,422f,878f,833f,65f,65f,brush)
-        brush.style = Paint.Style.FILL
-        if (weather >= 0) icon(canvas,143f,516f,1.12f,weather,day,true)
-        text(canvas,tempText,219f,555f,89f,186f,Paint.Align.LEFT,true)
-        text(canvas,city,825f,511f,40f,414f,Paint.Align.RIGHT)
-        text(canvas,detail,825f,561f,31f,414f,Paint.Align.RIGHT)
-        brush.color = 0x44ffffff
-        canvas.drawRect(79f,608f,821f,610f,brush)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val scale = min(width / 900f, height / 826f)
+        if (scale <= 0f) return
+        val dx = (width - scale * 900) / 2
+        val dy = (height - scale * 826) / 2
+        canvas.save()
+        canvas.translate(dx,dy)
+        canvas.scale(scale,scale)
+        brush.strokeCap = Paint.Cap.ROUND
+        if (animate && particles && isWet()) precipitation(canvas)
+        drawClock(canvas)
+        text(canvas,dateText,450+tilt*3,370f,44f,810f)
+        canvas.translate(2*tilt,0f)
+        glass.draw(canvas,dx+2*tilt*scale,dy,scale)
+        if (weather >= 0) icon(canvas,155f,512f,1.1f,weather,day,true)
+        text(canvas,tempText,240f,558f,86f,165f,Paint.Align.LEFT,true)
+        text(canvas,city,790f,512f,38f,375f,Paint.Align.RIGHT)
+        text(canvas,detail,790f,560f,28f,375f,Paint.Align.RIGHT)
+        brush.color = 0x36d5e8ff
+        canvas.drawRect(107f,599f,793f,600.25f,brush)
         hourly.forEachIndexed { i, (h, time) ->
-            val x = 138f + i*156
-            text(canvas,time,x,662f,31f,143f)
-            icon(canvas,x,718f,.59f,h.code,h.day,false)
-            text(canvas,temp(h.temp),x,795f,39f,143f)
+            val x = 156f + i*147
+            text(canvas,time,x,654f,29f,143f)
+            icon(canvas,x,708f,.58f,h.code,h.day,false)
+            text(canvas,temp(h.temp),x,777f,36f,143f)
         }
         canvas.restore()
     }
+
+    private val cloud = LinearGradient(0f,-37f,6f,26f,
+        intArrayOf(Color.WHITE,0xffd7e8ff.toInt(),0xff93b7e5.toInt()),
+        floatArrayOf(0f,.52f,1f), Shader.TileMode.CLAMP)
+    private val cloudPath = Path().apply {
+        moveTo(-32f,21f)
+        cubicTo(-62f,20f,-61f,-19f,-33f,-19f)
+        cubicTo(-24f,-49f,15f,-46f,22f,-19f)
+        cubicTo(54f,-24f,61f,19f,30f,21f)
+        close()
+    }
+    private val moon = Path().apply {
+        moveTo(40f,-51f)
+        cubicTo(3f,-49f,5f,4f,43f,0f)
+        cubicTo(55f,-1f,64f,-9f,65f,-21f)
+        cubicTo(45f,-15f,31f,-33f,40f,-51f)
+        close()
+    }
+    private val sun = RadialGradient(-8f,-12f,39f,0xfffff8ba.toInt(),0xffffac37.toInt(),Shader.TileMode.CLAMP)
+    private val bolt = Path().apply {
+        moveTo(0f,9f); lineTo(18f,9f); lineTo(4f,30f); lineTo(17f,30f)
+        lineTo(-11f,58f); lineTo(-4f,38f); lineTo(-18f,38f); close()
+    }
+
+    private fun flake(c: Canvas, x: Float, y: Float, r: Float, angle: Float) {
+        repeat(3) {
+            val a = angle + it * 1.047198f
+            val dx = r*cos(a)
+            val dy = r*sin(a)
+            c.drawLine(x-dx,y-dy,x+dx,y+dy,brush)
+        }
+    }
+
     private fun icon(c: Canvas, x: Float, y: Float, size: Float, code: Int, daylight: Boolean, live: Boolean) {
-        val t = if (live && animate) elapsed else 0f
-        val dx = 5 * sin(t*1.1f)
+        val moving = live && animate
+        val t = if (moving) elapsed else 0f
         c.save()
-        c.translate(x+dx,y)
+        c.translate(x+4*sin(t*.9f),y)
         c.scale(size,size)
+        brush.color = Color.WHITE
         if (code in 0..2) {
             c.save()
-            if (code != 0) c.translate(25f,-19f)
+            brush.setShadowLayer(14f,0f,0f,0x77ffd498)
             if (daylight) {
+                if (code != 0) {
+                    c.translate(31f,-23f)
+                    c.scale(.75f,.75f)
+                }
                 brush.color = 0xffffce62.toInt()
                 c.rotate(t*9)
                 brush.strokeWidth = 5f
@@ -320,55 +451,60 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
                     c.drawLine(0f,35f,0f,46f,brush)
                     c.rotate(36f)
                 }
+                brush.shader = sun
                 c.drawCircle(0f,0f,27f,brush)
+                brush.shader = null
             } else {
-                brush.color = 0xffffe8b6.toInt()
-                c.drawCircle(0f,0f,34f,brush)
-                brush.color = 0x28a6784d
-                c.drawCircle(-10f,8f,9f,brush)
-                c.drawCircle(12f,-11f,6f,brush)
+                if (code == 0) {
+                    c.scale(1.55f,1.55f)
+                    c.translate(-39f,25f)
+                }
+                brush.color = 0xffffe2a6.toInt()
+                c.drawPath(moon,brush)
             }
+            brush.clearShadowLayer()
             c.restore()
         }
         if (code == 45 || code == 48) {
+            brush.shader = cloud
             repeat(4) { i ->
                 val u = sin(t+i)*12
-                brush.color = 0xccdeeaff.toInt()
                 c.drawRoundRect(u-47,i*19f-33,u+47,i*19f-23,5f,5f,brush)
             }
+            brush.shader = null
         } else if (code > 0) {
             if (code >= 51) {
-                val frozen = snow(code) || code == 56 || code == 57 || code == 66 || code == 67 || code == 96 || code == 99
-                repeat(8) { i ->
-                    val phase = (t*(if (snow(code)) .65f else 1.65f) + i*.371f) % 1f
-                    val u = (i*37%78)-39f + if (live && animate) breeze().coerceIn(-180f,180f)*.16f*phase else 0f
-                    val v = phase*58+10
-                    brush.color = Color.argb((min(1f,(1-phase)*4)*255).toInt(),211,237,255)
-                    if (frozen) c.drawCircle(u,v,3.8f,brush)
-                    else {
-                        brush.strokeWidth = 3.5f
-                        val drift = if (live && animate) breeze() * 11f / fall() else 0f
-                        c.drawLine(u,v,u+drift,v+11,brush)
+                val ice = code == 56 || code == 57 || code == 66 || code == 67 || code == 96 || code == 99
+                val drift = if (moving) breeze().coerceIn(-180f,180f)*.18f else 0f
+                repeat(if (moving) 12 else 3) { i ->
+                    val phase = (t*(if (snow(code)) .6f + .1f*(i%3) else 1.65f) + i*.371f) % 1f
+                    val u = if (moving) (i*37%85)-46f + drift*phase*phase + 2*sin(6*phase+i) else (i-1)*26f
+                    val v = if (moving) 16+58*phase else if (i==1) 47f else 37f
+                    val opacity = if (moving) minOf(1f,(1-phase)*5,phase*9) else 1f
+                    brush.color = Color.argb((opacity*255).toInt(),231,246,255)
+                    brush.strokeWidth = if (moving) 2.4f else 3.5f
+                    when {
+                        snow(code) && !moving -> flake(c,u,v,7f,1.57f)
+                        snow(code) && i%3==0 -> flake(c,u,v,5f,i+phase*2)
+                        snow(code) -> c.drawCircle(u,v,2.1f,brush)
+                        ice -> c.drawCircle(u,v,4f,brush)
+                        else -> c.drawLine(u,v-6,u+drift*.22f-4,v+6,brush)
                     }
                 }
             }
             brush.color = Color.WHITE
             brush.shader = cloud
-            c.drawRoundRect(-53f,-17f,53f,22f,20f,20f,brush)
-            c.drawCircle(-10f,-12f,30f,brush)
-            c.drawCircle(20f,-5f,22f,brush)
+            brush.setShadowLayer(7f,0f,5f,0x66081932)
+            c.drawPath(cloudPath,brush)
+            brush.clearShadowLayer()
             brush.shader = null
             if (code >= 95) {
-                brush.color = if (t % 4 < .25f) Color.WHITE else 0xffffca59.toInt()
-                brush.strokeWidth = 8f
-                c.drawLine(8f,13f,-8f,35f,brush)
-                c.drawLine(-8f,35f,8f,35f,brush)
-                c.drawLine(8f,35f,-6f,57f,brush)
+                brush.color = if (moving && t % 4 < .25f) Color.WHITE else 0xffffca59.toInt()
+                c.drawPath(bolt,brush)
             }
         }
         c.restore()
     }
-    private val cloud = LinearGradient(0f,-43f,0f,22f,Color.WHITE,0xffa4c5ea.toInt(),Shader.TileMode.CLAMP)
     private companion object {
         val RandomHolder = Random()
     }

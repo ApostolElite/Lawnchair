@@ -29,6 +29,11 @@ internal class HomeWallpaperFrame(private val launcher: LawnchairLauncher) {
     private val manager = WallpaperManager.getInstance(launcher)
     private var wallpaperId = -1
     private var frame: Bitmap? = null
+    fun weatherFrame(): Bitmap? = frame?.takeIf {
+        root.width == it.width * 2 && root.height == it.height * 2 &&
+            manager.getWallpaperId(WallpaperManager.FLAG_SYSTEM) == wallpaperId
+    }
+
     private var fade: ValueAnimator? = null
     private val startFade = Runnable { fade?.start() }
     private var restoreUi: Runnable? = null

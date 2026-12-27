@@ -106,6 +106,7 @@ class LawnchairLauncher : QuickstepLauncher() {
     private var homeReveal: ValueAnimator? = null
     private var showAeWeather = false
     private var wallpaperFrame: HomeWallpaperFrame? = null
+    internal fun weatherFrame() = if (Build.VERSION.SDK_INT >= 35) wallpaperFrame?.weatherFrame() else null
     private val defaultOverlay by unsafeLazy { OverlayCallbackImpl(this) }
     private val prefs by unsafeLazy { PreferenceManager.getInstance(this) }
     private val preferenceManager2 by unsafeLazy { PreferenceManager2.getInstance(this) }
