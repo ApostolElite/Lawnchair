@@ -26,7 +26,15 @@ import rikka.shizuku.ShizukuBinderWrapper
 internal class WallpaperLayer(context: Context) {
     private val cache = AtomicFile(File(context.noBackupFilesDir, "home-wallpaper-current"))
 
-    fun forget() = synchronized(lock) { cache.delete() }
+    var shouldSave = false
+        private set
+    var failure = "Кадр обоев недоступен"
+        private set
+
+    private fun unavailable(message: String): Pair<Int, Bitmap>? {
+        failure = message
+        return null
+    }
 
     fun load(id: Int): Bitmap? = synchronized(lock) {
         try {
@@ -69,12 +77,14 @@ internal class WallpaperLayer(context: Context) {
         previous: Bitmap?,
     ): Pair<Int, Bitmap>? {
         try {
-            if (width !in 2..2160 || height !in 2..4800 || !Shizuku.pingBinder()) return null
+            failure = "Android не вернул слой обоев"
+            if (width !in 2..2160 || height !in 2..4800) return unavailable("Недоступен размер экрана")
+            if (!Shizuku.pingBinder()) return unavailable("Нет связи с Shizuku")
             if (Shizuku.getUid() != Process.SHELL_UID ||
                 Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED
-            ) return null
+            ) return unavailable("Нужен доступ Shizuku через ADB")
             val id = manager.getWallpaperId(WallpaperManager.FLAG_SYSTEM)
-            if (id < 0 || manager.wallpaperInfo?.packageName != "io.wallpaperengine.weclient") return null
+            if (id < 0) return unavailable("Не удалось определить обои")
 
             // Ask WindowManager for the wallpaper layer only. Never take a display screenshot.
             val binder = WindowManagerGlobal.getWindowManagerService()?.asBinder() ?: return null
@@ -83,7 +93,7 @@ internal class WallpaperLayer(context: Context) {
             val bitmap = try {
                 if (layer.width != width || layer.height != height) {
                     Log.w(TAG, "Unexpected wallpaper size ${layer.width}x${layer.height}")
-                    return null
+                    return unavailable("Размер слоя обоев не совпадает с экраном")
                 }
                 val software = if (layer.config == Bitmap.Config.HARDWARE) {
                     layer.copy(Bitmap.Config.ARGB_8888, false) ?: return null
@@ -98,10 +108,13 @@ internal class WallpaperLayer(context: Context) {
             } finally {
                 layer.recycle()
             }
-            if (!isNewFrame(bitmap, previous.takeIf { previousId == id })) {
+            val old = previous?.takeIf { previousId == id }
+            val change = difference(bitmap, old)
+            if (change < 0) {
                 bitmap.recycle()
-                return null
+                return unavailable("Получен пустой кадр обоев")
             }
+            shouldSave = old == null || change >= 512 * 3 * 7
             bitmap.prepareToDraw()
             return id to bitmap
         } catch (e: Exception) {
@@ -114,7 +127,7 @@ internal class WallpaperLayer(context: Context) {
     }
 
     // Ignore blank startup buffers and small differences from animation or compression.
-    private fun isNewFrame(bitmap: Bitmap, previous: Bitmap?): Boolean {
+    private fun difference(bitmap: Bitmap, previous: Bitmap?): Int {
         val old = previous?.takeIf { it.width == bitmap.width && it.height == bitmap.height }
         var lit = 0
         var difference = 0
@@ -130,7 +143,7 @@ internal class WallpaperLayer(context: Context) {
                     abs(Color.green(pixel) - Color.green(last)) + abs(Color.blue(pixel) - Color.blue(last))
             }
         }
-        return lit >= 16 && (old == null || difference >= 512 * 3 * 7)
+        return if (lit < 16) -1 else if (old == null) Int.MAX_VALUE else difference
     }
 
     private companion object {

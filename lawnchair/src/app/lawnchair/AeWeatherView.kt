@@ -29,6 +29,8 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
     private var listening = false
     private var baseline = Float.NaN
     private var tilt = 0f
+    private var pitch = 0f
+    private var basePitch = Float.NaN
     private var fps = 0
     private var animate = false
     private var weather = -1
@@ -37,7 +39,7 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
     private var gust = 0f
     private var strength = 60
     private var particles = true
-    private var shade = 45
+    private var shade = 40
     private var clockSize = 100
     private var clockText = ""
     private var dateText = ""
@@ -47,7 +49,7 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
     private var hourly = emptyList<Pair<AeHour,String>>()
     private var lastTick = 0L
     private var elapsed = 0f
-    private val drops = List(360) {
+    private val drops = List(420) {
         floatArrayOf(RandomHolder.nextFloat() * 960, RandomHolder.nextFloat() * 860, RandomHolder.nextFloat())
     }
     private val frame = object : Runnable {
@@ -60,7 +62,7 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
             if (isWet()) {
                 val speed = breeze()
                 for (p in drops) {
-                    val depth = .75f + p[2] * p[2] * 1.65f
+                    val depth = if (!snow(weather)) .75f+p[2] else if (p[2] < .566f) 1f else if (p[2] < .921f) 2f else 3f
                     p[0] = (p[0] + (speed + 12 * sin(elapsed * 2 + p[2] * 25)) * dt * depth + 960) % 960
                     p[1] = (p[1] + fall() * dt * depth) % 860
                 }
@@ -85,7 +87,7 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
                 val launcher = rootView.context as? LawnchairLauncher
                     ?: generateSequence(context) { (it as? ContextWrapper)?.baseContext }
                         .filterIsInstance<LawnchairLauncher>().firstOrNull()
-                glass.update(launcher?.weatherFrame())
+                glass.update(if (prefs.getBoolean("useWallpaper",true)) launcher?.weatherFrame() else null)
             } else stop()
             postDelayed(this, 1000)
         }
@@ -147,6 +149,8 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
         listening = false
         baseline = Float.NaN
         tilt = 0f
+        pitch = 0f
+        basePitch = Float.NaN
     }
     private fun configure() {
         val saving = power.isPowerSaveMode || (prefs.getBoolean("save", true) &&
@@ -171,6 +175,8 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
             listening = false
             baseline = Float.NaN
             tilt = 0f
+            pitch = 0f
+            basePitch = Float.NaN
             invalidate()
         }
     }
@@ -179,7 +185,10 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
         SensorManager.getRotationMatrixFromVector(matrix, event.values)
         if (baseline.isNaN()) baseline = matrix[6]
         val next = ((matrix[6] - baseline) * 2.8f).coerceIn(-1f, 1f)
-        if (abs(next - tilt) > .025f) {
+        if (basePitch.isNaN()) basePitch = matrix[7]
+        val vertical = ((matrix[7] - basePitch) * 2.8f).coerceIn(-1f, 1f)
+        if (abs(next - tilt) > .025f || abs(vertical - pitch) > .025f) {
+            pitch += (vertical - pitch) * .32f
             tilt += (next - tilt) * .32f
             if (!animate) invalidate()
         }
@@ -207,7 +216,7 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
         gust = if (demo >= 0) 8f else ((f?.gust ?: 0f) - (f?.wind ?: 0f)).coerceAtLeast(0f) * abs(lateral)
         strength = prefs.getInt("strength", 60)
         particles = prefs.getBoolean("particles", true)
-        shade = prefs.getInt("shade",45)
+        shade = prefs.getInt("shade",40)
         clockSize = prefs.getInt("clock",100)
         city = if (demo >= 0) "Предпросмотр" else if (stale) "Новосибирск · архив" else "Новосибирск"
         tempText = if (demo >= 0) "—" else f?.let { temp(it.now.temp) } ?: "—"
@@ -237,7 +246,7 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
     private fun isWet() = weather >= 51
     private fun snow(code: Int) = code in 71..77 || code == 85 || code == 86
     private fun fall() = when {
-        snow(weather) -> 112f
+        snow(weather) -> 118f
         weather == 96 || weather == 99 -> 420f
         weather < 60 -> 300f
         else -> 645f
@@ -246,14 +255,14 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
         .coerceIn(-22f,22f) * 18f
 
     private fun text(c: Canvas, s: String, x: Float, y: Float, size: Float, max: Float,
-                     align: Paint.Align = Paint.Align.CENTER, thin: Boolean = false) {
-        brush.color = Color.WHITE
+                     align: Paint.Align = Paint.Align.CENTER, thin: Boolean = false, color: Int = 0xfff6f9ff.toInt()) {
+        brush.color = color
         brush.textAlign = align
         brush.typeface = if (thin) light else normal
         brush.textSize = size
         val w = brush.measureText(s)
         if (w > max) brush.textSize = size * max / w
-        brush.setShadowLayer(7f, tilt * 2, 3f, 0x88031630.toInt())
+        brush.setShadowLayer(6f, 0f, 2f, 0x88001331.toInt())
         c.drawText(s,x,y,brush)
         brush.clearShadowLayer()
     }
@@ -265,43 +274,44 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
         private val clip = Path().apply { addRoundRect(53f,435f,847f,815f,62f,62f,Path.Direction.CW) }
         private val rim = LinearGradient(60f,435f,840f,815f,
             intArrayOf(0x70eff8ff,0x27d7e4ff,0x55e0eaff),floatArrayOf(0f,.55f,1f),Shader.TileMode.CLAMP)
-        private val sheen = LinearGradient(0f,435f,0f,815f,0x16ffffff,0x03001133,Shader.TileMode.CLAMP)
-        private var sourceId = 0
+        private val frost = LinearGradient(53f,435f,847f,815f,0xcd52647e.toInt(),0xdf172844.toInt(),Shader.TileMode.CLAMP)
         private var blurred: Bitmap? = null
+        private var notice = ""
 
         fun update(source: Bitmap?) {
-            val id = source?.generationId ?: 0
-            if (sourceId == id) return
-            sourceId = id
-            // Successive filtered reductions average adjacent samples. Keep only the tiny final mip.
-            blurred = source?.let {
-                var small: Bitmap = it
-                while (small.width > 40) {
-                    small = Bitmap.createScaledBitmap(small, small.width / 2, max(1,small.height / 2), true)
-                }
-                small
-            }
+            val message = if (source == null && prefs.getBoolean("useWallpaper",true) &&
+                AeGlassState.status.startsWith("Матовое")) AeGlassState.status else ""
+            if (blurred === source && notice == message) return
+            notice = message
+            blurred = source
             invalidate()
         }
 
         fun draw(c: Canvas, dx: Float, dy: Float, scale: Float) {
-            c.save()
-            c.clipPath(clip)
-            blurred?.let {
+            if (notice.isNotEmpty()) text(c,notice,450f,411f,21f,760f)
+            brush.color = Color.WHITE
+            val bitmap = blurred
+            if (bitmap == null) {
+                brush.shader = frost
+                c.drawPath(clip,brush)
+                brush.shader = null
+            } else {
                 getLocationOnScreen(location)
                 val left = (-location[0] - dx) / scale
                 val top = (-location[1] - dy) / scale
                 destination.set(left,top,left+rootView.width/scale,top+rootView.height/scale)
+                c.save()
+                c.clipPath(clip)
                 brush.isFilterBitmap = true
-                brush.alpha = 210
-                c.drawBitmap(it,null,destination,brush)
+                c.drawBitmap(bitmap,null,destination,brush)
+                c.restore()
             }
-            brush.color = Color.argb(shade*255/100,16,33,63)
+            // Same tint, shadow and edge stops as Snow-Wind. No second white wash.
+            brush.color = if (shade == 40) 0x6510213f else Color.argb(shade*255/100,16,33,63)
+            brush.setShadowLayer(22f,0f,9f,0x55041127)
             c.drawPath(clip,brush)
+            brush.clearShadowLayer()
             brush.color = Color.WHITE
-            brush.shader = sheen
-            c.drawPath(clip,brush)
-            c.restore()
             brush.shader = rim
             brush.style = Paint.Style.STROKE
             brush.strokeWidth = 1.6f
@@ -311,25 +321,56 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
         }
     }
 
-    private val clockInk = LinearGradient(390f,65f,435f,310f,Color.WHITE,0xede1edff.toInt(),Shader.TileMode.CLAMP)
-    private val clockFace = if (Build.VERSION.SDK_INT >= 28) Typeface.create(normal,350,false) else light
+    private val clockInks = Array(21) { i ->
+        LinearGradient(390f+13*(i-10),65f,435f,310f,Color.WHITE,0xede1edff.toInt(),Shader.TileMode.CLAMP)
+    }
+    private val clockFace = if (Build.VERSION.SDK_INT >= 28) Typeface.create(normal,330,false) else light
+    private val glyphBounds = Rect()
+    private fun advance(digit: Char) = when (digit) {
+        '1' -> 100.25f
+        '4' -> 151.36f
+        '7' -> 138.44f
+        ':' -> 54.46f
+        else -> 144.9f
+    }
 
     private fun drawClock(c: Canvas) {
         brush.isSubpixelText = true
-        brush.textAlign = Paint.Align.CENTER
+        brush.textAlign = Paint.Align.LEFT
         brush.typeface = clockFace
-        brush.textSize = clockSize * 2.94f
-        brush.letterSpacing = -.042f
-        val x = 450 + 5 * tilt
-        brush.setShadowLayer(17f,4*tilt,7f,0x77020c25)
-        brush.color = 0x8ab1c7e6.toInt()
-        c.drawText(clockText,x+2*tilt,289f,brush)
-        brush.clearShadowLayer()
-        brush.color = Color.WHITE
-        brush.shader = clockInk
-        c.drawText(clockText,x,287f,brush)
-        brush.shader = null
-        brush.letterSpacing = 0f
+        brush.textSize = 294f
+        var span = 0f
+        for (digit in clockText) span += advance(digit)
+        c.save()
+        val zoom = clockSize / 100f
+        c.translate(5*tilt,3*pitch)
+        c.scale(zoom,zoom,450f,182f)
+        var x = 445f - span/2
+        for (i in clockText.indices) {
+            val digit = clockText[i]
+            val step = advance(digit)
+            brush.getTextBounds(clockText,i,i+1,glyphBounds)
+            val target = when (digit) {
+                ':' -> 28f
+                '1' -> 69f
+                '4' -> 149f
+                '0','7' -> 131f
+                else -> 125f
+            }
+            brush.textScaleX = target / glyphBounds.width().coerceAtLeast(1)
+            val origin = x + (step-target)/2 + 5 - glyphBounds.left*brush.textScaleX
+            brush.setShadowLayer(17f,4*tilt,6+4*pitch,0x60020c25)
+            brush.color = 0x8ab1c7e6.toInt()
+            c.drawText(clockText,i,i+1,origin+2*tilt,289+2*pitch,brush)
+            brush.clearShadowLayer()
+            brush.color = Color.WHITE
+            brush.shader = clockInks[(10+10*tilt).roundToInt().coerceIn(0,20)]
+            c.drawText(clockText,i,i+1,origin,287f,brush)
+            brush.shader = null
+            brush.textScaleX = 1f
+            x += step
+        }
+        c.restore()
     }
 
     private fun precipitation(c: Canvas) {
@@ -348,11 +389,13 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
             val y = p[1]-20
             val z = p[2]
             if (x in 55f..845f && y in 437f..814f) continue
-            val fade = if (x in 135f..765f && y in 65f..380f) .44f else 1f
+            val u = (x-450)/325
+            val v = (y-213)/175
+            val fade = 1f - .6f*exp(-(u*u*u*u*u*u + v*v*v*v*v*v))
             brush.color = Color.argb(((75+115*z)*fade).toInt(),244,251,255)
             if (snow(weather) || weather == 99 || weather == 96) {
-                val r = .65f + z.pow(4)*2.65f
-                if (z > .65f) {
+                val r = (if (z < .566f) .65f else if (z < .921f) 1.35f else 2.4f) * (.7f + (z*37)%1f)
+                if (z > .566f) {
                     val alpha = brush.alpha
                     brush.alpha = alpha / 6
                     c.drawCircle(x,y,r*1.7f,brush)
@@ -369,28 +412,28 @@ class AeWeatherView(context: Context) : View(context), SensorEventListener,
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val scale = min(width / 900f, height / 826f)
+        val scale = min(width / 900f, height / 768f)
         if (scale <= 0f) return
         val dx = (width - scale * 900) / 2
-        val dy = (height - scale * 826) / 2
+        val dy = (height - scale * 898) / 2
         canvas.save()
         canvas.translate(dx,dy)
         canvas.scale(scale,scale)
         brush.strokeCap = Paint.Cap.ROUND
         if (animate && particles && isWet()) precipitation(canvas)
         drawClock(canvas)
-        text(canvas,dateText,450+tilt*3,370f,44f,810f)
-        canvas.translate(2*tilt,0f)
-        glass.draw(canvas,dx+2*tilt*scale,dy,scale)
+        text(canvas,dateText,450+tilt*3,370+2*pitch,44f,810f)
+        canvas.translate(2*tilt,pitch)
+        glass.draw(canvas,dx+2*tilt*scale,dy+pitch*scale,scale)
         if (weather >= 0) icon(canvas,155f,512f,1.1f,weather,day,true)
-        text(canvas,tempText,240f,558f,86f,165f,Paint.Align.LEFT,true)
-        text(canvas,city,790f,512f,38f,375f,Paint.Align.RIGHT)
-        text(canvas,detail,790f,560f,28f,375f,Paint.Align.RIGHT)
+        text(canvas,tempText,240f,558f,86f,165f,Paint.Align.LEFT,true,Color.WHITE)
+        text(canvas,city,790f,512f,38f,375f,Paint.Align.RIGHT,color=Color.WHITE)
+        text(canvas,detail,790f,560f,28f,375f,Paint.Align.RIGHT,color=0xffe5efff.toInt())
         brush.color = 0x36d5e8ff
         canvas.drawRect(107f,599f,793f,600.25f,brush)
         hourly.forEachIndexed { i, (h, time) ->
             val x = 156f + i*147
-            text(canvas,time,x,654f,29f,143f)
+            text(canvas,time,x,654f,29f,143f,color=0xffe3edff.toInt())
             icon(canvas,x,708f,.58f,h.code,h.day,false)
             text(canvas,temp(h.temp),x,777f,36f,143f)
         }

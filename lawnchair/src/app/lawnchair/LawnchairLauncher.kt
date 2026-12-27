@@ -173,7 +173,7 @@ class LawnchairLauncher : QuickstepLauncher() {
         showAeWeather = getSharedPreferences(WEATHER_PREFS, 0).getBoolean("moto", false)
         super.onCreate(savedInstanceState)
 
-        if (Build.VERSION.SDK_INT >= 35 && Build.MANUFACTURER.equals("motorola", ignoreCase = true)) {
+        if (Build.VERSION.SDK_INT >= 35) {
             wallpaperFrame = HomeWallpaperFrame(this).also { it.prepare() }
         }
 

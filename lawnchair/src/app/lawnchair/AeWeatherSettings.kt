@@ -31,13 +31,16 @@ class AeWeatherSettings : Activity(), SharedPreferences.OnSharedPreferenceChange
             setPadding(0, 24, 0, 12)
             box.addView(this)
         }
-        fun toggle(key: String, title: String, default: Boolean) {
+        fun toggle(key: String, title: String, default: Boolean, changed: () -> Unit = {}) {
             box.addView(Switch(this).apply {
                 text = title
                 textSize = 17f
                 minimumHeight = (50 * resources.displayMetrics.density).toInt()
                 isChecked = prefs.getBoolean(key, default)
-                setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean(key, on).apply() }
+                setOnCheckedChangeListener { _, on ->
+                    prefs.edit().putBoolean(key, on).apply()
+                    changed()
+                }
             })
         }
         fun select(key: String, title: String, values: List<Int>, default: Int, names: List<String>) {
@@ -57,6 +60,13 @@ class AeWeatherSettings : Activity(), SharedPreferences.OnSharedPreferenceChange
         toggle("moto", "Показывать вместо Moto «Минимум»", false)
         label("Новосибирск  ·  Open-Meteo.com", 18f)
         status = label("")
+        val background = label("", 15f)
+        fun showBackground() {
+            background.text = if (prefs.getBoolean("useWallpaper", true)) AeGlassState.status
+                else "Матовое стекло · выбран вручную"
+        }
+        showBackground()
+        toggle("useWallpaper", "Стекло из текущих обоев", true) { showBackground() }
         box.addView(Button(this).apply {
             text = "Обновить прогноз"
             setOnClickListener {
@@ -78,7 +88,7 @@ class AeWeatherSettings : Activity(), SharedPreferences.OnSharedPreferenceChange
         label("Если выключено, часы и прогноз используют время телефона.")
         label("Внешний вид", 21f)
         select("strength", "Интенсивность эффектов", listOf(30,60,100), 60, listOf("Слабая","Средняя","Высокая"))
-        select("shade", "Затемнение карточки", listOf(0,25,45,65,85), 45, listOf("0%","25%","45%","65%","85%"))
+        select("shade", "Затемнение карточки", listOf(0,15,25,40,45,65,85), 40, listOf("0%","15%","25%","Как в видео · 39,6%","45%","65%","85%"))
         select("clock", "Размер часов", listOf(75,90,100,110), 100, listOf("75%","90%","100%","110%"))
         select("scene", "Предпросмотр эффектов", aeCodes.toList(), -1, aeScenes)
         label("Для реальной погоды выбери «По прогнозу». Данные © Open-Meteo, CC BY 4.0.")
